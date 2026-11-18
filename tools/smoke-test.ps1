@@ -2232,7 +2232,8 @@ public static class PageShot {
 
     # A site of the test's own, on this computer, for what goes by a page's site: a file has
     # none. Every address on it is a page, which says in its title how large it is drawn, in
-    # hundredths of a device pixel to the pixel of its own.
+    # hundredths of a device pixel to the pixel of its own. By its number, 127.0.0.1, the
+    # computer is another site, whose every address leads to the same one on this.
     if (-not ("TestSite" -as [type])) {
         Add-Type @"
 using System; using System.Net; using System.Net.Sockets; using System.Text; using System.Threading;
@@ -2246,13 +2247,20 @@ public static class TestSite {
         probe.Stop();
         listener = new HttpListener();
         listener.Prefixes.Add("http://localhost:" + port + "/");
+        listener.Prefixes.Add("http://127.0.0.1:" + port + "/");
         listener.Start();
         var serving = listener;
         var thread = new Thread(() => {
             try {
                 while (true) {
                     var context = serving.GetContext();
+                    if (context.Request.Url.Host != "localhost") {
+                        context.Response.Redirect("http://localhost:" + port + context.Request.Url.AbsolutePath);
+                        context.Response.Close();
+                        continue;
+                    }
                     string name = context.Request.Url.AbsolutePath.Trim('/');
+                    if (name.Length == 0) name = "home";
                     byte[] body = Encoding.ASCII.GetBytes("<!doctype html><title>Site " + name + "</title><p>" + name + "</p>" +
                         "<script>setInterval(() => { document.title = 'Site " + name + " ' + Math.round(devicePixelRatio * 100) }, 100)</script>");
                     context.Response.ContentType = "text/html";
@@ -2378,8 +2386,23 @@ public static class TestSite {
         & $key 0x30 @($VK_CONTROL)  # Ctrl+0
         Check ((WaitFor { (& $zoomShown) -eq 0 } 5) -and (& $drawnAtTimes 1)) "and Ctrl+0 takes them away again: $(& $zoomShown) showing"
 
+        # An address typed that leads to another site, as gmail.com leads to mail.google.com.
+        # The page it ends on is the one visited, and the address typed is kept in the
+        # history as well, so that its beginning is filled in the next time (2026-11-17).
+        $otherName = "127.0.0.1:$sitePort"
+        Navigate $client "http://$otherName/epsilon"
+        Check ((& $onSitePage "epsilon") -and (& $urlBar) -eq "$site/epsilon") "an address typed on the computer's other name leads to the site's page: '$([W]::Title($frame))' '$(& $urlBar)'"
+        Check (WaitFor { (& $journalHas "V`thttp://$otherName/epsilon`t1`t") -and (& $journalHas "V`t$site/epsilon`t1`t") } 8) "the history has the page it led to and the address that was typed, both as typed"
+        & $key 0x44 @(0x12)  # Alt+D
+        [void](WaitFor { [W]::Focus($client) -eq $addressBar } 5)
+        [void][W]::SendMessage($addressBar, 0x000C, [IntPtr]::Zero, "")  # WM_SETTEXT: nothing typed yet
+        foreach ($char in "127".ToCharArray()) { [void][W]::SendMessageP($addressBar, 0x0102, [IntPtr][int]$char, [IntPtr]1) }  # WM_CHAR
+        Check (WaitFor { (& $urlBar) -eq $otherName } 5) "typing the start of that address fills in the rest of its site's name: '$(& $urlBar)'"
+        [void][W]::PostMessage($addressBar, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero)  # WM_KEYDOWN VK_RETURN
+        Check ((& $onSitePage "home") -and (& $urlBar) -eq "$site/") "and Enter goes to it, which leads to the site again: '$([W]::Title($frame))' '$(& $urlBar)'"
+
         # The two tabs go again, which leaves the window as it was.
-        foreach ($name in "delta", "alpha") {
+        foreach ($name in "delta", "home") {
             & $tabCommand @(TabButtons $client | Where-Object { [W]::Text($_) -like "Site $name *" })[0] 5  # TabCommand::kClose
             [void](WaitFor { -not @(TabTexts $client | Where-Object { $_ -like "Site $name *" }).Count } 10)
         }
@@ -2417,6 +2440,8 @@ if (Test-Path $history) {
     $siteVisits = @{}
     foreach ($line in @($lines | Where-Object { $_ -like "$site/*" })) { $cols = $line.Split("`t"); $siteVisits[$cols[0].Substring($site.Length + 1)] = $cols[1] }
     Check (-not $siteVisits.ContainsKey("beta") -and $siteVisits["alpha"] -eq "2") "a page forgotten from the address bar's list is out of the history, and one visited again counts the visits since: alpha $($siteVisits['alpha']), beta $($siteVisits['beta'])"
+    $ledElsewhere = @($lines | Where-Object { $_ -like "http://127.0.0.1:$sitePort/epsilon`t*" })
+    Check ($ledElsewhere.Count -eq 1 -and ($ledElsewhere[0].Split("`t")[1..2] -join " ") -eq "1 1" -and $ledElsewhere[0].Split("`t")[4] -eq "") "an address typed that led to another site is in the history as typed once, with no title of its own: $($ledElsewhere -join ' ')"
 } else { Check $false "history.txt was written at exit" }
 Check (-not (Test-Path "$wa\Plugins\exodium_data\history.journal")) "the history's journal is done with once the history is written whole at exit"
 $bookmarksFile = "$wa\Plugins\exodium_data\bookmarks.txt"

@@ -52,8 +52,12 @@ void OnNavigationStarting(int tabId, ICoreWebView2NavigationStartingEventArgs* a
     }
 
     // A navigation the address bar asked for is known by its id from here on. The
-    // page it interrupts ends too, and that end must not be taken for this one's.
-    if (std::exchange(at.tab().typedNav, false)) args->get_NavigationId(&at.tab().typedNavId);
+    // page it interrupts ends too, and that end must not be taken for this one's. The
+    // address it asks for is kept as well: a redirect has the same id, and another address.
+    if (std::exchange(at.tab().typedNav, false)) {
+        args->get_NavigationId(&at.tab().typedNavId);
+        at.tab().typedNavUrl = uri.value_or(std::wstring());
+    }
 
     at.tab().loading = true;
     StartTabSpinners(win);
@@ -96,7 +100,10 @@ void OnNavigationCompleted(int tabId, ICoreWebView2* sender, ICoreWebView2Naviga
         if (args) args->get_IsSuccess(&succeeded);
         if (succeeded) {
             const std::wstring title = ComString(sender, &ICoreWebView2::get_DocumentTitle).value_or(std::wstring());
-            if (!tab.isPrivate) g_app.history.RecordVisit(*url, title, typed, UnixNow());
+            if (!tab.isPrivate) {
+                if (typed) g_app.history.RecordTypedVisit(tab.typedNavUrl, *url, title, UnixNow());
+                else g_app.history.RecordVisit(*url, title, false, UnixNow());
+            }
             if (std::exchange(tab.crashed, false)) InvalidateTabButton(tab);
         }
         if (at.isActive() && !IsEditingUrl(win)) ShowPageUrl(win, *url);

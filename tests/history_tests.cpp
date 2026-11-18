@@ -73,6 +73,37 @@ TEST_CASE(FindsAndRemovesEntries) {
     EXPECT(history.entries().empty());
 }
 
+TEST_CASE(AnAddressTypedThatLedToAnotherSiteIsKeptToo) {
+    History history;
+    history.RecordTypedVisit(L"https://gmail.com/", L"https://mail.google.com/mail/u/0/", L"Gmail", 100);
+    // Where it led is the latest, with the page's title; the address typed has none of its own.
+    EXPECT_EQ(history.Serialize(), L"https://mail.google.com/mail/u/0/\t1\t1\t100\tGmail\n"
+                                   L"https://gmail.com/\t1\t1\t100\t\n");
+    // Typed again, both count again; and the journal says both.
+    history.ForgetJournal();
+    history.RecordTypedVisit(L"https://gmail.com/", L"https://mail.google.com/mail/u/0/", L"Inbox", 200);
+    EXPECT_EQ(history.Serialize(), L"https://mail.google.com/mail/u/0/\t2\t2\t200\tInbox\n"
+                                   L"https://gmail.com/\t2\t2\t200\t\n");
+    EXPECT_EQ(history.TakeJournal(true), L"V\thttps://gmail.com/\t1\t200\t\n"
+                                         L"V\thttps://mail.google.com/mail/u/0/\t1\t200\tInbox\n");
+}
+
+TEST_CASE(AnAddressTypedThatStayedOnItsSiteIsNotKeptTwice) {
+    History history;
+    // By another scheme, with a "www." or without, at another of its pages, or as it was typed.
+    history.RecordTypedVisit(L"http://example.com/", L"https://www.example.com/home", L"Home", 100);
+    history.RecordTypedVisit(L"https://WWW.example.com/old", L"https://example.com/new", L"New", 200);
+    history.RecordTypedVisit(L"https://example.com/as-typed", L"https://example.com/as-typed", L"", 300);
+    // An address that wasn't told, or is none the history keeps, leaves the page it led to.
+    history.RecordTypedVisit(L"", L"https://example.com/untold", L"", 400);
+    history.RecordTypedVisit(L"about:blank", L"https://example.com/blank", L"", 500);
+    EXPECT_EQ(history.Serialize(), L"https://example.com/blank\t1\t1\t500\t\n"
+                                   L"https://example.com/untold\t1\t1\t400\t\n"
+                                   L"https://example.com/as-typed\t1\t1\t300\t\n"
+                                   L"https://example.com/new\t1\t1\t200\tNew\n"
+                                   L"https://www.example.com/home\t1\t1\t100\tHome\n");
+}
+
 TEST_CASE(HistoryIsCapped) {
     // Read from a file that holds more than it keeps, the oldest of which are left out.
     std::wstring text;

@@ -88,6 +88,20 @@ void History::RecordVisit(std::wstring_view url, std::wstring_view title, bool t
     journal_.append(clean).append(1, L'\n');
 }
 
+void History::RecordTypedVisit(std::wstring_view asked, std::wstring_view url, std::wstring_view title,
+                               std::int64_t now) {
+    // A site is its host without a "www.": the same site by another scheme, with or
+    // without one, or at another of its pages, is where the address was always going.
+    const auto siteOf = [](std::wstring_view address) {
+        const UrlSpan span = SpanOf(address);
+        return span.web ? address.substr(span.bare, span.hostEnd - span.bare) : std::wstring_view();
+    };
+    const std::wstring_view from = siteOf(asked), to = siteOf(url);
+    // First, so that where it led is the latest of the two.
+    if (!from.empty() && !to.empty() && !EqualsIgnoreCase(from, to)) RecordVisit(asked, {}, true, now);
+    RecordVisit(url, title, true, now);
+}
+
 void History::SetTitle(std::wstring_view url, std::wstring_view title) {
     const auto known = Locate(url);
     if (known == entries_.end()) return;

@@ -165,6 +165,14 @@ an address if it ended like `.html`), `localhost` and addresses in numbers were 
 for, `localhost:3000` was handed to the webview without `http://`, and an error message
 with a colon in it went nowhere.
 
+An address typed that leads to another site is kept in the history as well as the page it
+led to: `gmail.com` leads to `mail.google.com`, and it is `gmail.com` that was typed, and
+that `gma` fills in the next time, as in Chrome. Going to it leads where it led before.
+Until 2026-11-17 only the page a load ended on was kept, so no address the history had
+began with `gma`, and nothing was filled in. An address that leads on within its own site
+(to https, to or from `www.`, to another of its pages) isn't kept apart from where it led
+(`RecordTypedVisit` in `history.h`).
+
 A row of the list that the history put there ends in a ×, which forgets the row: what the
 history has behind it is taken out of the history, in its journal at once, and the list is
 made again without it. It is suggested again once it is visited again. What goes depends on
@@ -988,7 +996,8 @@ On a site of its own, served from this computer for as long as it is needed, it 
 the address bar and clicks the × on a page's row and on the site's, and the zoom's − and +
 and its percentage, and checks what the history, its journal and `zoom.txt` then hold, how
 large the pages are drawn, that the site's other tab follows, and that a narrow window goes
-without the zoom's buttons.
+without the zoom's buttons. It types an address that leads to that site from another, and
+checks that the history keeps both, and that typing its start again fills it in.
 In a run of its own, with a tab left for twelve seconds instead of two hours
 (`EXODIUM_SLEEP_TABS_MS`), it sees a tab out of view put to sleep and wake up when clicked,
 and one with text typed into it stay awake; opens a private window, and checks that its

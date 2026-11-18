@@ -243,6 +243,7 @@ struct Tab {
     bool loading = false;            // a navigation is in progress
     bool typedNav = false;           // the next navigation to start was asked for by address in the address bar
     UINT64 typedNavId = 0;           // that navigation's id, once it has started; 0 when there is none
+    std::wstring typedNavUrl;        // and the address it asked for, which may not be where it ends
     double zoom = SiteZoom::kNormal; // the zoom factor this tab's webview was last given
     bool parked = false;             // closed and sent to kParkedUrl, and not yet brought back from there
     bool spinning = false;           // its button was showing a spinner at the spin timer's last tick

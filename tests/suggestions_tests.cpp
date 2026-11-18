@@ -70,6 +70,26 @@ TEST_CASE(CompletesAnAddressTypedBefore) {
     EXPECT(list.rows[1].search);
 }
 
+TEST_CASE(CompletesAnAddressThatLeadsToAnotherSite) {
+    // gmail.com is what was typed, and mail.google.com is where the page is.
+    History history;
+    history.RecordTypedVisit(L"https://gmail.com/", L"https://mail.google.com/mail/u/0/", L"Gmail", kNow);
+    const SuggestionList list = Suggest(history, L"gma");
+    EXPECT_EQ(list.inlineCompletion, L"il.com");
+    EXPECT_EQ(list.rows[0].text, L"gmail.com");
+    EXPECT_EQ(list.rows[0].url, L"https://gmail.com/");
+    // The page itself is offered below, by its title.
+    EXPECT_EQ(list.rows[2].url, L"https://mail.google.com/mail/u/0/");
+
+    // With only where it ended in the history, which is all there was until 2026-11-17,
+    // nothing begins with what was typed, and nothing is filled in.
+    History before;
+    before.RecordVisit(L"https://mail.google.com/mail/u/0/", L"Gmail", true, kNow);
+    const SuggestionList was = Suggest(before, L"gma");
+    EXPECT(was.inlineCompletion.empty());
+    EXPECT(was.rows[0].search);
+}
+
 TEST_CASE(SchemeAndWwwCountOnceTypedPast) {
     const History history = Visited({L"https://www.github.com/"}, true);
     EXPECT_EQ(Suggest(history, L"www.gi").inlineCompletion, L"thub.com");

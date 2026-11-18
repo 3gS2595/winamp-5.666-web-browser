@@ -50,6 +50,11 @@ public:
     // Counts a page load that ended on `url` and moves it to the front. Addresses the
     // history doesn't keep are ignored. An empty title leaves the one already known.
     void RecordVisit(std::wstring_view url, std::wstring_view title, bool typed, std::int64_t now);
+    // Counts a page load asked for by the address `asked` in the address bar, which ended
+    // on `url`. An address that led to another site, as gmail.com leads to mail.google.com,
+    // is counted as well, with no title of its own: it is the one that was typed, and the
+    // one to fill in when its beginning is typed again. Going to it leads where it led.
+    void RecordTypedVisit(std::wstring_view asked, std::wstring_view url, std::wstring_view title, std::int64_t now);
     // Gives the entry for `url` a title, if there is such an entry.
     void SetTitle(std::wstring_view url, std::wstring_view title);
     // Takes the entry for `url` out. Says whether there was one.

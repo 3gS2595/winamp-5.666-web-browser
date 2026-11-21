@@ -862,6 +862,13 @@ What Claude sees of the rest is kept down:
 - Playwright lists every tab in its answers. Claude is shown only its own pages, and the
   pages those opened, with a count of the rest; `browser_tabs` with `all: true` lists the
   user's too, for when they point Claude at one.
+- Every answer stays in the conversation and is read again at each turn after it, so
+  Playwright's are kept to what Claude uses. It is started with `--codegen none` and
+  `--snapshot-mode none`: no code repeating the call, and no snapshot of the page after
+  every action (it went to a file Claude almost never read, and took a while on a big
+  page; `browser_snapshot` still gives one). The link to the console's log is left out,
+  since the page's section counts its errors and warnings, and so is the tab list when it
+  holds only the page Claude is in, which that section names.
 - Video is recorded of Claude's page only, where Playwright would record every tab.
 - A console message repeated thousands of times is shown once, with its count.
 - Playwright keeps a page's file picker from opening, so that `browser_file_upload` can
@@ -918,7 +925,12 @@ Besides Playwright's own tools, with its `vision`, `pdf` and `devtools` capabili
   screen size and pixel density, touch (`browser_mouse_click_xy` taps, `(pointer: coarse)`
   matches), its user agent, and a CPU slowdown. The GPU stays the PC's.
 - `browser_filmstrip` watches the page for a while, optionally after an action such as a
-  click, and gives back frames evenly spaced in time.
+  click, and gives back frames evenly spaced in time. A frame the same as the one before
+  is said in words rather than sent again.
+
+And `browser_wait_for` takes `until`, a function checked in the page every 100 ms
+(through a navigation too) until it returns something truthy, with `time` as the most to
+wait. Claude used to guess a time, often 8 to 14 seconds, to let a scene load.
 
 A page only draws while it is in view. Covered by another window it carries on, but while
 its window is minimized or its tab is hidden, screenshots and clicks don't work.

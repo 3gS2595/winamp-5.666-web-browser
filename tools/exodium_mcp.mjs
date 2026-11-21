@@ -31,6 +31,12 @@
 //   keeps its own in its scratchpad, under %TEMP%\claude, so files headed there are
 //   passed through the output folder.
 // - A console that repeats one message thousands of times is shown with each message once.
+// - Playwright's answers carry what Claude has no use for, and every answer stays in the
+//   conversation for each turn after it: the code it ran, which only repeats the call; a
+//   snapshot of the page after every action, written to a file that is hardly ever read; a
+//   link to the console's log, beside the page's count of errors and warnings; and the tab
+//   list, when it holds only the page the agent is in, which the page's own section names.
+//   They are left out.
 // - The user's password manager, Bitwarden, is theirs alone. Exodium gives Claude's windows a
 //   browser profile of their own, which it isn't in, but a tab of the user's that Claude is
 //   pointed at has it: its menus are frames of its own in the page, and its windows are the
@@ -40,7 +46,8 @@
 // It also adds tools of its own, which Playwright has no equal for: browser_zoom, for a
 // close look at part of a page; browser_batch, for several tools in one call;
 // browser_emulate_device, for a phone or tablet; and browser_filmstrip, for frames of an
-// animation.
+// animation. And browser_wait_for can wait until something has happened in the page, rather
+// than for a set time.
 //
 // It goes in Winamp's Plugins folder, beside exodium_open.exe, exodium_start.html and
 // exodium_hook.mjs.
@@ -58,6 +65,9 @@ const port = process.env.EXODIUM_PORT ?? "9333"; // remote_debugging_port in win
 const winampClass = process.env.EXODIUM_WINAMP_CLASS; // for a scratch Winamp started with /CLASS=
 const playwright = "@playwright/mcp@0.0.83"; // pinned: what is parsed below is its output
 const capabilities = "vision,pdf,devtools"; // the mouse by coordinates, PDF, video and tracing
+// No code in the answers, and no snapshot after every action, which also takes a while on a
+// big page. browser_snapshot still gives one when asked.
+const shorterAnswers = ["--codegen", "none", "--snapshot-mode", "none"];
 const endpoint = `http://127.0.0.1:${port}`;
 const startPage = pathToFileURL(join(here, "exodium_start.html")).href;
 const pageWaitMs = 30000; // long enough for Winamp to start
@@ -200,7 +210,8 @@ const ownTools = [
       "transitions, loading sequences and anything else a single screenshot can't show. Give an action, such " +
       "as {name: \"browser_mouse_click_xy\", input: {x: 400, y: 300}} or {name: \"browser_navigate\", input: " +
       "{url: ...}}, to film what it sets off: filming starts half a second before it. Frames are scaled down " +
-      "and their times are measured from the action. The page must be in view, as for screenshots.",
+      "and their times are measured from the action. A frame the same as the one before is said in words " +
+      "rather than sent again. The page must be in view, as for screenshots.",
     inputSchema: {
       type: "object",
       properties: {
@@ -233,6 +244,30 @@ const toolNotes = {
     "points you at one of them.",
   browser_close: "It closes your own windows in Exodium and nothing else. Call it once you have finished with the browser.",
   browser_start_video: "Only your own page is recorded.",
+  browser_wait_for:
+    "To wait for something to happen in the page, such as a scene loading or an animation ending, pass until " +
+    "rather than guessing a time: the wait ends as soon as it has happened.",
+};
+
+// browser_wait_for's until is checked this often, for at most this long unless time says.
+const untilPollMs = 100;
+const untilMostSeconds = 30; // as long as Playwright's own waits go
+
+// Options added to Playwright's tools, which this process sees to itself.
+const toolOptions = {
+  browser_tabs: {
+    all: { type: "boolean", description: "For list: the user's own tabs, and other agents', too." },
+  },
+  browser_wait_for: {
+    until: {
+      type: "string",
+      description:
+        "A JavaScript function, run in the page as for browser_evaluate, that returns something truthy once what " +
+        "you are waiting for has happened, such as () => window.scene?.ready or () => !document.querySelector('.loader'). " +
+        `It is checked every ${untilPollMs} ms, through navigations too, and has to return its answer at once, not a ` +
+        `promise. With until, time is the most to wait (${untilMostSeconds} seconds if not given).`,
+    },
+  },
 };
 
 // What Claude is told of the tools as a whole.
@@ -480,7 +515,7 @@ const passedOn = new Map(); // { server, id } for requests of a server's that Cl
 
 function startServer(agent) {
   // Through a shell because npx is a script on Windows.
-  const options = ["--cdp-endpoint", endpoint, "--caps", capabilities, "--output-dir", outputDir, "--output-max-size", String(outputBudget)];
+  const options = ["--cdp-endpoint", endpoint, "--caps", capabilities, "--output-dir", outputDir, "--output-max-size", String(outputBudget), ...shorterAnswers];
   const server = spawn("npx", ["-y", playwright, ...options], { shell: true, stdio: ["pipe", "pipe", "inherit"] });
   agent.server = server;
   server.stdin.on("error", () => {});
@@ -958,37 +993,31 @@ async function tabsToShow(agent, tabs) {
   return keep;
 }
 
-// Leaves the other tabs out of a tab list in an answer: the "Open tabs" section of any
-// tool's, and browser_tabs' own.
-async function trimTabText(agent, text, isTabsTool) {
-  const sections = text.split(/^(?=### )/m);
-  for (const [at, section] of sections.entries()) {
-    const title = section.slice(0, section.indexOf("\n"));
-    if (title !== "### Open tabs" && !(isTabsTool && title === "### Result")) continue;
-    const tabs = listedTabs(section);
-    if (!tabs.length) continue;
-    const keep = await tabsToShow(agent, tabs);
-    if (!keep) continue;
-    const left = tabs.length - keep.size;
-    if (!left) continue;
-    const lines = section.split("\n").filter(line => {
-      const index = line.match(/^- (\d+): /)?.[1];
-      return index === undefined || keep.has(Number(index));
-    });
-    const note = `- (and ${left} other tab${left === 1 ? "" : "s"}, not yours, not shown: the user's own, and any other agent's)`;
-    const end = lines.findLastIndex(line => /^- \d+: /.test(line));
-    lines.splice(end + 1, 0, note);
-    sections[at] = lines.join("\n");
-  }
-  return sections.join("");
-}
-
-async function trimTabs(agent, name, args, result) {
-  if (!result?.content || (name === "browser_tabs" && args.all)) return result;
-  for (const part of result.content) {
-    if (part.type === "text" && /^- \d+: /m.test(part.text)) part.text = await trimTabText(agent, part.text, name === "browser_tabs");
-  }
-  return result;
+// A tab list as the agent is shown it: the tabs in `keep`, or every one for null, and never
+// an extension's page, even in a list with the user's tabs. What is left out is counted.
+function tabsShown(section, keep) {
+  let others = 0;
+  let extensions = 0;
+  const lines = section.split("\n").filter(line => {
+    const index = line.match(/^- (\d+): /)?.[1];
+    if (index === undefined) return true;
+    if (keep && !keep.has(Number(index))) {
+      others++;
+      return false;
+    }
+    if (isExtensionUrl(line.match(/^- \d+: (?:\(current\) )?\[.*\]\((.*)\)/)?.[1])) {
+      extensions++;
+      return false;
+    }
+    return true;
+  });
+  const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  const notes = [];
+  if (others) notes.push(`- (and ${plural(others, "other tab")}, not yours, not shown)`);
+  if (extensions) notes.push(`- (and ${plural(extensions, "page")} of the user's browser extensions, not yours to use, not shown)`);
+  const end = lines.findLastIndex(line => /^- \d+: /.test(line));
+  lines.splice(end + 1, 0, ...notes);
+  return { text: lines.join("\n"), shown: lines.filter(line => /^- \d+: /.test(line)).length };
 }
 
 // ---- the user's password manager ----
@@ -1110,25 +1139,6 @@ async function refuseExtensions(agent, name, args) {
   return found ? notYours(frameRefusals[found] ?? "That is in a frame of a browser extension's") : null;
 }
 
-// Leaves extensions' pages out of a tab list in an answer, even one with the user's tabs.
-function hideExtensionTabs(result) {
-  for (const part of result?.content ?? []) {
-    if (part.type !== "text" || !part.text.includes("chrome-extension:")) continue;
-    let hidden = 0;
-    part.text = part.text
-      .split("\n")
-      .filter(line => {
-        const url = line.match(/^- \d+: (?:\(current\) )?\[.*\]\((.*)\)/)?.[1];
-        if (url === undefined || !isExtensionUrl(url)) return true;
-        hidden++;
-        return false;
-      })
-      .join("\n");
-    if (hidden) part.text += `\n(${hidden} page${hidden === 1 ? "" : "s"} of the user's browser extensions not shown: not yours to use)`;
-  }
-  return result;
-}
-
 // ---- files in Claude's scratchpad ----
 
 const inside = (folder, file) => {
@@ -1218,11 +1228,41 @@ function collapseMessages(body) {
   return [...header, ...shown].join("\n");
 }
 
-function collapseConsole(result) {
+// ---- what an agent is shown of an answer ----
+
+// Playwright's answers come in sections, each headed "### Title". Each is seen to here on
+// its way to the agent: a tab list keeps only the agent's own tabs, or goes when that is
+// only the one it is in, which "### Page" names; the console shows each message once; and
+// the link to the console's log goes, since "### Page" counts its errors and warnings.
+async function reshape(agent, name, args, result) {
   for (const part of result?.content ?? []) {
-    if (part.type !== "text" || !part.text.includes("Total messages:")) continue;
-    part.text = part.text.replace(/(### Result\n)([\s\S]*?)(?=\n### |(?![\s\S]))/, (_, title, body) => title + collapseMessages(body));
+    if (part.type !== "text") continue;
+    const sections = [];
+    for (const section of part.text.split(/^(?=### )/m)) sections.push(await reshapeSection(agent, name, args, section));
+    part.text = sections.join("");
   }
+  return result;
+}
+
+async function reshapeSection(agent, name, args, section) {
+  const title = section.split("\n", 1)[0];
+  if (title === "### Open tabs" || (title === "### Result" && name === "browser_tabs")) {
+    const tabs = listedTabs(section);
+    if (!tabs.length) return section;
+    const keep = name === "browser_tabs" && args.all ? null : await tabsToShow(agent, tabs);
+    const { text, shown } = tabsShown(section, keep);
+    return title === "### Open tabs" && shown <= 1 ? "" : text;
+  }
+  if (title === "### Result" && name === "browser_console_messages" && section.includes("Total messages:")) {
+    const body = section.slice(title.length + 1);
+    const end = body.endsWith("\n") ? "\n" : "";
+    return `${title}\n${collapseMessages(end ? body.slice(0, -1) : body)}${end}`;
+  }
+  if (title === "### Events") {
+    const lines = section.split("\n").filter(line => !line.startsWith("- New console entries:"));
+    return lines.some(line => line.startsWith("- ")) ? lines.join("\n") : "";
+  }
+  return section;
 }
 
 // ---- tools of our own ----
@@ -1536,10 +1576,47 @@ async function filmstrip(agent, { duration, frames, action, size }) {
       "pixels, so their pixels aren't the page's.",
   });
   for (const frame of film.picked) {
-    content.push({ type: "text", text: `+${frame.at} ms${frame.same ? " (nothing new drawn since the last)" : ""}` });
+    if (frame.same) {
+      content.push({ type: "text", text: `+${frame.at} ms: the same picture as the one before, as nothing new was drawn` });
+      continue;
+    }
+    content.push({ type: "text", text: `+${frame.at} ms` });
     content.push({ type: "image", data: frame.data, mimeType: "image/jpeg" });
   }
   return { content };
+}
+
+// browser_wait_for's until. Playwright checks it in the page, and carries on checking in the
+// next page after a navigation. Claude's function only ever goes into the page: here it is
+// a string, called there as an expression.
+async function waitUntil(agent, { until, time, text, textGone }) {
+  if (text !== undefined || textGone !== undefined) {
+    return textResult("until can't go with text or textGone: wait for those in a call of their own.", true);
+  }
+  if (typeof until !== "string" || !until.trim()) return textResult("until has to be a function, such as () => window.ready.", true);
+  const most = clamp(time, 0.1, untilMostSeconds, untilMostSeconds);
+  const expression =
+    '(answer => { if (answer && typeof answer.then === "function") throw new Error("until has to return its answer at once, not a promise"); ' +
+    `return answer; })((${until})())`;
+  const waited = await runCode(
+    agent,
+    `async page => {
+    const started = Date.now();
+    try {
+      const handle = await page.waitForFunction(${JSON.stringify(expression)}, undefined, { polling: ${untilPollMs}, timeout: ${Math.round(most * 1000)} });
+      const answer = await handle.jsonValue().catch(() => true);
+      await handle.dispose().catch(() => {});
+      return { ms: Date.now() - started, answer };
+    } catch (error) {
+      const said = String(error.message).replace(/^page\\.waitForFunction: /, "").split("\\n")[0];
+      return { ms: Date.now() - started, failed: error.name === "TimeoutError" ? "" : said };
+    }
+  }`,
+  );
+  const seconds = `${(waited.ms / 1000).toFixed(1)} s`;
+  if (waited.failed === "") return textResult(`Waited ${seconds}, and until still hadn't returned anything truthy.`, true);
+  if (waited.failed) return textResult(`until failed: ${waited.failed}`, true);
+  return textResult(`### Result\nWaited ${seconds}, until it returned ${JSON.stringify(waited.answer).slice(0, 300)}.`);
 }
 
 // ---- Claude Code ----
@@ -1576,6 +1653,7 @@ async function prepareCall(agent, name, args) {
   if (name === "browser_batch") return batch(agent, args);
   if (name === "browser_emulate_device") return emulateDevice(agent, args);
   if (name === "browser_filmstrip") return filmstrip(agent, args);
+  if (name === "browser_wait_for" && args.until !== undefined) return waitUntil(agent, args);
   if (name === "browser_start_video") return startVideo(agent, args);
   if (name === "browser_stop_video") return stopVideo(agent);
   if (name === "browser_resize" && agent.emulating) {
@@ -1639,9 +1717,8 @@ async function callTool(agent, name, args, send) {
       const said = (result.content ?? []).map(part => part.text ?? "").join("\n");
       if (result.isError && failedToConnect(said)) return { result: withNote(agent, textResult(await whyNoConnection(agent, said), true)) };
       await finishMoves(moves, result);
-      if (name === "browser_console_messages") collapseConsole(result);
     }
-    return { result: withNote(agent, hideExtensionTabs(await trimTabs(agent, name, args, result))) };
+    return { result: withNote(agent, await reshape(agent, name, args, result)) };
   } catch (error) {
     return { result: withNote(agent, textResult(error.message, true)) };
   }
@@ -1670,9 +1747,7 @@ function listTools(list) {
   if (!list.result?.tools) return list;
   for (const tool of list.result.tools) {
     if (toolNotes[tool.name]) tool.description = `${tool.description.replace(/\.?\s*$/, ".")} ${toolNotes[tool.name]}`;
-    if (tool.name === "browser_tabs") {
-      tool.inputSchema.properties.all = { type: "boolean", description: "For list: the user's own tabs, and other agents', too." };
-    }
+    if (toolOptions[tool.name]) Object.assign(tool.inputSchema.properties, toolOptions[tool.name]);
   }
   list.result.tools.push(...ownTools);
   return list;

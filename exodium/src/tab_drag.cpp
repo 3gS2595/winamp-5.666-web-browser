@@ -72,8 +72,11 @@ DropTarget FindDropTarget(POINT point, const std::vector<int>& draggedIds) {
     if (!dst || dst->isFullscreen || !dst->tabBar) return {};
     // Private tabs stay in private windows, and the others out of them: over the other
     // kind's strip there is nowhere to land, and the tabs get a window of their own kind.
+    // Claude's window and its tabs are kept apart from the others in the same way.
     const TabLocation dragged = FindTab(draggedIds.empty() ? 0 : draggedIds.front());
-    if (dragged && dragged.window->isPrivate != dst->isPrivate) return {};
+    if (dragged && (dragged.window->isPrivate != dst->isPrivate || dragged.window->forClaude != dst->forClaude)) {
+        return {};
+    }
 
     const RECT strip = WindowRectOf(dst->tabBar);
     RECT hit = strip;
@@ -434,6 +437,7 @@ void DropDraggedTab(const TabDrop& drop) {
         const RECT place = WindowRectOf(src.frame);
         dst = CreateBrowserWindow(true, &place, true, src.isPrivate);
         if (!dst) return;
+        dst->forClaude = src.forClaude;
     }
 
     MoveTabs(src, tabIds, *dst, target.insertAt, drop.tabId);

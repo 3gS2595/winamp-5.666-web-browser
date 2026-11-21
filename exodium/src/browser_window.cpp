@@ -18,6 +18,8 @@ namespace {
 constexpr int kCascadeOffset = 30;
 // What a private window's title ends with.
 constexpr wchar_t kPrivateTitleEnd[] = L" (Private)";
+// And the window Claude Code's tabs are in.
+constexpr wchar_t kClaudeTitleEnd[] = L" (Claude)";
 
 // Ctrl+N, and Ctrl+Shift+N for a private window: opens at the size of the window it came
 // from, stepped down and right of it.
@@ -345,7 +347,10 @@ BrowserWindow* FrontUserWindow() {
     std::pair<bool, std::ptrdiff_t> frontPlace;
     for (const auto& win : g_app.windows) {
         const Tab* const tab = ActiveTab(*win);
-        if (win->closing || win->isPrivate || !::IsWindowVisible(win->frame) || (tab && tab->forClaude)) continue;
+        if (win->closing || win->isPrivate || win->forClaude || !::IsWindowVisible(win->frame) ||
+            (tab && tab->forClaude)) {
+            continue;
+        }
         // A frame docked into a skin is inside the skin's window. A minimized window comes
         // after every one that isn't, wherever it is among them.
         const HWND topLevel = ::GetAncestor(win->frame, GA_ROOT);
@@ -397,6 +402,7 @@ Tab& AddTab(BrowserWindow& win, std::wstring_view title, int index) {
     tab.title = title;
     tab.seenAt = ::GetTickCount64(); // how long it has been out of view is counted from now
     tab.isPrivate = win.isPrivate;   // every tab opened in a private window is private
+    tab.forClaude = win.forClaude;   // and every one opened in Claude's window is in Claude's profile
     return tab;
 }
 
@@ -409,6 +415,8 @@ void UpdateFrameTitle(BrowserWindow& win) {
     std::wstring title = untitled ? std::wstring(kAppName) : tab->title;
     // A private window says so, in its title bar, on the taskbar and in Alt+Tab.
     if (win.isPrivate) title += kPrivateTitleEnd;
+    // And so does Claude's, which is otherwise one more browser window among the user's.
+    if (win.forClaude) title += kClaudeTitleEnd;
     ::SetWindowTextW(win.frame, title.c_str());
 }
 
@@ -529,28 +537,25 @@ void OpenPendingLinks() {
         if (!url) continue;
         // The Start menu's entry, which started Winamp, and the windows of the last session came up with it.
         if (url->empty() && WindowsRestoredForStart()) continue;
-        // Claude Code's browser tools open their windows on this page and nothing else does.
-        // Such a window is shown once it is in place; see claude_session.cpp.
-        const bool forClaude = url->contains(kToolStartPage);
+        // Claude Code's browser tools open their tabs on this page and nothing else does.
+        // They go in Claude's own window, out of the user's way; see claude_session.cpp.
+        if (url->contains(kToolStartPage)) {
+            OpenClaudeTab(*url);
+            continue;
+        }
         // A link goes in the window the user has in front, where there is one.
-        if (BrowserWindow* const front = url->empty() || forClaude ? nullptr : FrontUserWindow()) {
+        if (BrowserWindow* const front = url->empty() ? nullptr : FrontUserWindow()) {
             OpenLinkInNewTab(*front, *url);
             continue;
         }
-        BrowserWindow* const win = CreateBrowserWindow(!forClaude);
+        BrowserWindow* const win = CreateBrowserWindow(true);
         if (!win) continue;
         // Its webview is made from the message loop, so it isn't too late to say where it goes.
         Tab& tab = win->tabs.front();
         // Said here rather than left to the webview, so the address bar has it from the start.
         tab.pendingUrl = url->empty() ? HomePage() : *url;
-        tab.forClaude = forClaude;
-        if (const auto session = ToolSessionOf(*url)) {
-            tab.claudeSession = *session;
-            WatchClaudeSession(*session);
-        }
         UpdateUrlBox(*win);
-        if (forClaude) ShowWithoutFocus(*win);
-        else ::SetForegroundWindow(win->frame);
+        ::SetForegroundWindow(win->frame);
     }
 }
 
@@ -605,6 +610,9 @@ void CloseBrowserWindow(BrowserWindow& win) {
 
 void DestroyBrowserWindow(BrowserWindow& win) {
     win.fullscreenWindow.reset();
+    // Claude's window comes and goes with its tabs, many times a day: the next one opens
+    // where this one was.
+    if (win.forClaude && win.frame) g_app.claudeWindowPlace = NormalPlace(win);
     CloseBitwardenPopupOf(win); // the frame owns it, and would take it along unasked
 
     // A maximized or minimized window is remembered at the size it goes back to.

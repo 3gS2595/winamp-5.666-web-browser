@@ -3,21 +3,25 @@
 // server, connected to Exodium's debugging port. This sits between the two, passing
 // everything along, and sees to the things Playwright can't know about Exodium:
 //
-// - Every agent gets windows of its own: the main conversation, and each subagent it
+// - Every agent gets tabs of its own: the main conversation, and each subagent it
 //   starts. They all call through this one process, so each has a Playwright server of its
 //   own, which keeps its current page, its tabs, its console and its recording apart from
 //   the others'. Two agents working at once would otherwise drive the same page. A hook,
 //   exodium_hook.mjs, says which agent each call is from; without it, all are one.
-// - An agent's windows close once it has finished with them: when a subagent's task ends, a
-//   little while after the conversation's turn has ended, after ten minutes unused, or when
-//   it calls browser_close. Its next call opens a new one, back at the address it was on.
-// - An agent works in a window rather than a tab that's in use. Playwright left to itself
-//   takes whichever page comes first. Exodium shows the window without the keyboard, behind
-//   every other window, and closes it when the session ends.
+// - An agent's tabs close once it has finished with them: when a subagent's task ends, a
+//   moment after the conversation's turn has ended, after five minutes unused, or when it
+//   calls browser_close. Its next call opens a new one, back at the address it was on.
+// - An agent works in a tab of its own rather than one that's in use. Playwright left to
+//   itself takes whichever page comes first. Exodium gathers the tabs of every agent of
+//   every session in one window, Claude's, which it shows without the keyboard, behind
+//   every other window, and closes with its last tab.
+// - Exodium is told which tabs agents are working in, and shows Claude's mark on them, so
+//   that the user knows to leave them alone: an agent's own, and a tab of the user's it
+//   was pointed at. That is said in a file Exodium watches, which no page can write.
 // - Winamp is started if it isn't running, as it is for a link.
-// - A new page is an Exodium window. Playwright's own way of making one gets a bare window
-//   of the browser process's, outside Exodium. A window rather than a tab, because
-//   Exodium hides a tab that isn't in front, and a hidden page can't be screenshotted.
+// - A new page is an Exodium tab. Playwright's own way of making one gets a bare window
+//   of the browser process's, outside Exodium. Exodium keeps Claude's tabs drawing while
+//   they are out of view, which a page has to be for a screenshot or a click.
 // - A page a site opens itself is a real tab, but Playwright only sees those when it
 //   connects. So it is connected again when there are pages it doesn't know about.
 // - Playwright catches the file picker of every page it knows, which is every page there
@@ -37,7 +41,7 @@
 //   link to the console's log, beside the page's count of errors and warnings; and the tab
 //   list, when it holds only the page the agent is in, which the page's own section names.
 //   They are left out.
-// - The user's password manager, Bitwarden, is theirs alone. Exodium gives Claude's windows a
+// - The user's password manager, Bitwarden, is theirs alone. Exodium gives Claude's tabs a
 //   browser profile of their own, which it isn't in, but a tab of the user's that Claude is
 //   pointed at has it: its menus are frames of its own in the page, and its windows are the
 //   extension's pages. Claude is kept out of both: it can't go to or into an extension's
@@ -53,7 +57,7 @@
 // exodium_hook.mjs.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { copyFile, mkdir, rename, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -82,14 +86,30 @@ const claudeTemp = join(tmpdir(), "claude"); // Claude Code's scratchpads and ta
 const readsFile = new Set(["browser_run_code_unsafe", "browser_set_storage_state"]); // the rest write theirs
 
 // What the hook and this process tell each other, as files: call-<tool use>.json, from the
-// hook, says which agent a call is from; open-<agent>, from here, that an agent has windows;
+// hook, says which agent a call is from; open-<agent>, from here, that an agent has tabs;
 // and done-<agent>, from the hook, that it has finished. An agent is known there by its
 // subagent id, or for the main conversation by Claude Code's session id.
 const agentsDir = join(outputDir, "agents");
 const msFromEnv = (name, otherwise) => (Number(process.env[name]) > 0 ? Number(process.env[name]) : otherwise);
-const idleMs = msFromEnv("EXODIUM_IDLE_MS", 10 * 60 * 1000); // an agent's windows close after this long unused
-const turnEndMs = msFromEnv("EXODIUM_TURN_END_MS", 2 * 60 * 1000); // the conversation's, this long after its turn ends
+// An agent's tabs close after this long unused. In a week of real sessions, 99 in 100 of
+// an agent's browser calls came within five minutes of its last one.
+const idleMs = msFromEnv("EXODIUM_IDLE_MS", 5 * 60 * 1000);
+// The conversation's close this long after its turn ends: long enough for a quick answer
+// from the user to find them as they were, and no longer, since it has finished.
+const turnEndMs = msFromEnv("EXODIUM_TURN_END_MS", 30 * 1000);
+// Not while the user is in one, though: one they touched this lately is left to them.
+const userThereMs = msFromEnv("EXODIUM_USER_THERE_MS", 2 * 60 * 1000);
+const doneLookMs = 3000; // how often the hook's word is looked for, besides being listened for
 const minutes = ms => (ms % 60000 ? `${Math.round(ms / 1000)} seconds` : `${ms / 60000} minute${ms === 60000 ? "" : "s"}`);
+
+// What Exodium is told of the tabs agents are working in, for Claude's mark on them: the
+// pages' ids, in a file of this process's own in a folder Exodium watches (the port's own,
+// so that two Winamps don't hear each other's). What it says holds for inUseMs from when
+// it was written, so that a mark never outlives this process by long; it is written again
+// whenever the pages change, and in good time before that runs out.
+const inUseDir = join(outputDir, `in-use-${port}`);
+const inUseFile = join(inUseDir, `${process.pid}.json`);
+const inUseMs = idleMs + 60 * 1000; // an agent's tabs are closed before its marks would go by themselves
 
 const zoomLongEdge = 1400; // pixels along the long edge of a zoomed picture, at scale 1
 const zoomMostTimes = 8; // no use blowing a few pixels up any further than this
@@ -240,9 +260,13 @@ const notFilmed = new Set([...notInBatch, "browser_filmstrip"]);
 const toolNotes = {
   browser_tabs:
     "Only your own tabs are listed, here and in what other tools show: the user's tabs, and those of any " +
-    "other agent, are left out. Stay in your own window. Pass all: true to list them too, when the user " +
-    "points you at one of them.",
-  browser_close: "It closes your own windows in Exodium and nothing else. Call it once you have finished with the browser.",
+    "other agent, are left out. Stay in your own tabs. Pass all: true to list them too, when the user " +
+    "points you at one of them. A new tab opens beside your others, in Claude's window, and all of your tabs " +
+    "go on drawing whichever is in view, so screenshots and clicks work in any of them. Close a tab as soon " +
+    "as you are done with it.",
+  browser_close:
+    "It closes your own tabs in Exodium and nothing else. Call it as soon as you have finished with the " +
+    "browser, before you go on to other work or end your turn, rather than leaving tabs open.",
   browser_start_video: "Only your own page is recorded.",
   browser_wait_for:
     "To wait for something to happen in the page, such as a scene loading or an animation ending, pass until " +
@@ -272,13 +296,16 @@ const toolOptions = {
 
 // What Claude is told of the tools as a whole.
 const instructions =
-  "Exodium is the user's own everyday browser. Every agent has windows of its own in it, the main " +
-  "conversation and each subagent apart, and is shown only its own tabs, so agents working at the same " +
-  "time don't get in each other's way. Your windows have a browser profile of their own, apart from the " +
+  "Exodium is the user's own everyday browser. Every agent has tabs of its own in it, the main " +
+  "conversation and each subagent apart, and is shown only its own, so agents working at the same " +
+  "time don't get in each other's way. They are all in one window, Claude's, which stays behind the user's " +
+  "windows; each tab goes on drawing while another is in view, and shows a mark while an agent is working " +
+  "in it, so that the user leaves it alone. Your tabs have a browser profile of their own, apart from the " +
   "user's: they aren't signed in to the user's sites and have none of their site data or extensions. " +
   "The user's password manager (Bitwarden) is not yours to use: its pages, and its menus in the user's " +
-  "own tabs, are refused. Call browser_close when you have finished with the browser, and " +
-  "close tabs you opened once you are done with them. Windows still open close by themselves: when a " +
+  "own tabs, are refused. Close each tab you opened as soon as you are done with it, and call browser_close " +
+  "as soon as you have finished with the browser: before going on to other work, and before your turn ends. " +
+  "Tabs still open close by themselves: when a " +
   `subagent's task ends, ${minutes(turnEndMs)} after the conversation's turn ends, and after ` +
   `${minutes(idleMs)} unused. The next browser call then opens a new one, back at the address it was on.`;
 
@@ -295,8 +322,9 @@ class Agent {
     this.server = null; // its Playwright server
     this.attached = false; // Playwright has connected, and seen the agent's page
     this.restarted = false; // and the device of the agent's page not yet given back to it
-    this.ownPages = new Set(); // the pages of the windows opened for it
+    this.ownPages = new Set(); // the pages of the tabs opened for it
     this.current = null; // the page Playwright has it working in, when that is known
+    this.working = false; // from a call of its until it has finished: Exodium marks its tabs meanwhile
     this.pickersLeftToSort = false;
     this.tabIds = { list: "", ids: [] }; // for the last tab list that needed them
     this.video = null; // { file, ended } from start to stop
@@ -304,11 +332,12 @@ class Agent {
     this.emulating = false; // since a device was first set, browser_resize has to ask
     this.queue = Promise.resolve(); // its calls, one at a time
     this.waiting = 0; // calls in the queue, not yet started
-    this.timer = null; // to close its windows when it leaves them
+    this.calling = false; // and one under way
+    this.timer = null; // to close its tabs when it leaves them
     this.lastCall = 0; // when its last call ended
-    this.left = null; // { url, device, why }, once its windows were closed for it
+    this.left = null; // { url, device, why }, once its tabs were closed for it
     this.note = null; // to be told with the next answer
-    this.marker = null; // its name in agentsDir while it is marked as having windows
+    this.marker = null; // its name in agentsDir while it is marked as having tabs
     this.mouse = null; // { page, x, y }: where it last sent the mouse, by coordinates
   }
 }
@@ -339,14 +368,19 @@ function callerOf(message) {
   return agent;
 }
 
-// While an agent has windows the hook is to say when it has finished, which it only does
+// While an agent has tabs the hook is to say when it has finished, which it only does
 // for agents marked here, so that every turn ending in every session leaves nothing behind.
 function mark(agent) {
   const name = agent.id || agent.session;
-  if (!name || agent.marker === name) return;
+  if (!name) return;
+  const file = join(agentsDir, `open-${name}`);
+  // Made again if it has gone, as when something clears the temporary folder: without it
+  // the hook would never say, and the tabs would stay until they had been left unused.
+  if (agent.marker === name && existsSync(file)) return;
   unmark(agent);
   try {
-    writeFileSync(join(agentsDir, `open-${name}`), String(process.pid));
+    mkdirSync(agentsDir, { recursive: true });
+    writeFileSync(file, String(process.pid));
     agent.marker = name;
   } catch {}
 }
@@ -382,6 +416,12 @@ function tidyAgentsDir() {
       }
     } catch {}
   }
+  // And what wrappers that have gone last said of the tabs in use, each named after its process.
+  try {
+    for (const file of readdirSync(inUseDir)) {
+      if (!alive(Number.parseInt(file, 10))) unlinkSync(join(inUseDir, file));
+    }
+  } catch {}
 }
 
 function watchAgents() {
@@ -392,11 +432,20 @@ function watchAgents() {
       if (typeof file === "string" && file.startsWith("done-")) heardDone(file);
     }).on("error", () => {});
   } catch {}
+  // Looked for as well as listened for. A watch stops without a word when its folder is
+  // cleared away and made again, and every tab would then stay open until it had been
+  // left unused, for as long as this process runs.
+  setInterval(() => {
+    for (const agent of agents.values()) {
+      if (agent.marker && existsSync(join(agentsDir, `done-${agent.marker}`))) heardDone(`done-${agent.marker}`);
+    }
+  }, doneLookMs).unref();
 }
 
-// The hook says an agent of this process's has finished: a subagent's windows close at once,
-// the conversation's a little while after its turn has ended, so that a quick answer from
-// the user finds them as they were.
+// The hook says an agent of this process's has finished: a subagent's tabs close at once,
+// the conversation's a moment after its turn has ended, so that a quick answer from the
+// user finds them as they were. Either way the agent isn't working in them any more, and
+// Exodium takes its mark off them.
 function heardDone(file) {
   const agent = [...agents.values()].find(candidate => candidate.marker === file.slice("done-".length));
   if (!agent) return;
@@ -405,6 +454,9 @@ function heardDone(file) {
   } catch {
     return; // heard already
   }
+  if (agent.waiting || agent.calling) return; // said of a turn that has gone on since: a call of its is here
+  agent.working = false;
+  sayInUse();
   if (agent.id) {
     closeFor(agent, "when your task ended", false);
   } else {
@@ -418,16 +470,16 @@ function leftUnused(agent) {
   agent.timer = setTimeout(() => closeFor(agent, `after ${minutes(idleMs)} unused`, true), idleMs);
 }
 
-// Closes an agent's windows, in its turn, unless a call of its own is waiting. Unless it has
+// Closes an agent's tabs, in its turn, unless a call of its own is waiting. Unless it has
 // finished for good, not while the user is in one of them: they may be signing in there, or
 // looking at what Claude did. Then it is asked again later.
-function closeFor(agent, why, unlessInUse) {
+function closeFor(agent, why, unlessUserThere) {
   agent.timer = null;
   agent.queue = agent.queue
     .then(async () => {
       if (agent.waiting) return;
-      if (unlessInUse && (await inUse(agent))) {
-        agent.timer = setTimeout(() => closeFor(agent, why, true), turnEndMs);
+      if (unlessUserThere && (await userIsThere(agent))) {
+        agent.timer = setTimeout(() => closeFor(agent, why, true), Math.min(turnEndMs, userThereMs));
         return;
       }
       await putAway(agent, why);
@@ -435,21 +487,23 @@ function closeFor(agent, why, unlessInUse) {
     .catch(() => {});
 }
 
-// Whether the user has been in one of an agent's windows lately: real input there, mouse
+// Whether the user has been in one of an agent's tabs lately: real input there, mouse
 // or keys, since the agent's last call ended. A page can't say whether it has the
 // keyboard, since Playwright tells every page it connects to that it has.
-async function inUse(agent) {
+async function userIsThere(agent) {
   const pages = ((await listPages()) ?? []).filter(page => agent.ownPages.has(page.id));
   const said = await Promise.all(pages.map(page => askPage(page, "Runtime.evaluate", { expression: "window.__exodiumInputAt ?? 0", returnByValue: true })));
   const latest = Math.max(0, ...said.map(answer => Number(answer?.result?.value) || 0));
-  return latest > agent.lastCall + 1000 && Date.now() - latest < turnEndMs;
+  return latest > agent.lastCall + 1000 && Date.now() - latest < userThereMs;
 }
 
-// Closes an agent's windows for it, and remembers where it was, so that its next call can
-// take a new window back there. A subagent's Playwright server goes too.
+// Closes an agent's tabs for it, and remembers where it was, so that its next call can
+// take a new tab back there. A subagent's Playwright server goes too.
 async function putAway(agent, why) {
   clearTimeout(agent.timer);
   agent.timer = null;
+  agent.working = false;
+  sayInUse();
   if (agent.ownPages.size) {
     const where = await whereIs(agent).catch(() => ({}));
     await endVideo(agent, why);
@@ -462,7 +516,7 @@ async function putAway(agent, why) {
 }
 
 // The address an agent's page is on, and the device it was given. Only ever one of its own
-// windows': Playwright's current page may be anyone's once the agent's has gone.
+// tabs': Playwright's current page may be anyone's once the agent's has gone.
 async function whereIs(agent) {
   const pages = ((await listPages()) ?? []).filter(page => agent.ownPages.has(page.id));
   let page = pages.find(candidate => candidate.id === agent.current);
@@ -474,12 +528,12 @@ async function whereIs(agent) {
   return { url: page.url.includes("exodium_start.html") ? undefined : page.url, device: agent.emulated.get(page.id) };
 }
 
-// A new window after the old ones were closed for the agent: the device it had is set
+// A new tab after the old ones were closed for the agent: the device it had is set
 // again, and unless the call goes somewhere itself, it goes back to the address it was on.
 async function comeBack(agent, goesSomewhere) {
   const { url, device, why } = agent.left;
   agent.left = null;
-  const said = [`Your window had been closed ${why}, so this is a new one.`];
+  const said = [`Your tab had been closed ${why}, so this is a new one.`];
   if (url && !goesSomewhere) {
     const went = await request(agent, "tools/call", { name: "browser_navigate", arguments: { url } });
     said.push(went.error || went.result?.isError ? `Going back to ${url} failed.` : `It went back to ${url}; whatever had been done in the page is gone.`);
@@ -504,6 +558,68 @@ function goesSomewhere(name, args = {}) {
   if (name === "browser_batch") return Boolean(args.actions?.[0]) && goesSomewhere(args.actions[0].name, args.actions[0].input);
   if (name === "browser_filmstrip") return Boolean(args.action) && goesSomewhere(args.action.name, args.action.input);
   return false;
+}
+
+// ---- the tabs in use ----
+
+// The pages agents are working in right now: every tab of an agent's own, the pages those
+// opened, and whichever tab it is in, which may be one of the user's that it was pointed
+// at. An agent is working from a call of its until it has finished: its turn or its task
+// has ended, or its tabs were closed for it.
+async function pagesInUse() {
+  const working = [...agents.values()].filter(agent => agent.working);
+  if (!working.length) return [];
+  let targets = null;
+  try {
+    targets = await pageTargets();
+  } catch {}
+  const ids = new Set();
+  for (const agent of working) {
+    for (const id of agent.ownPages) ids.add(id);
+    if (agent.current) ids.add(agent.current);
+    if (targets) for (const target of await claudeTargets(agent, targets)) ids.add(target.targetId);
+  }
+  // Those that are still there, where the browser can say.
+  return [...ids].filter(id => !targets || targets.some(target => target.targetId === id)).sort();
+}
+
+let inUseSaid = null; // the pages last written, as one string
+let inUseSaidAt = 0;
+let inUseTimer = null;
+let inUseWriting = Promise.resolve();
+
+// Tells Exodium, if what it was last told no longer holds or is getting old. Soon rather
+// than now, and once for calls that come together; no call waits for it.
+function sayInUse() {
+  if (inUseTimer) return;
+  inUseTimer = setTimeout(() => {
+    inUseTimer = null;
+    inUseWriting = inUseWriting.then(writeInUse).catch(() => {});
+  }, 50);
+}
+
+async function writeInUse() {
+  const pages = await pagesInUse();
+  const said = pages.join(" ");
+  if (said === inUseSaid && (!pages.length || Date.now() - inUseSaidAt < inUseMs / 3)) return;
+  if (!pages.length) {
+    forgetInUse();
+  } else {
+    // Written beside it and put in its place whole, so that Exodium never reads half of it.
+    mkdirSync(inUseDir, { recursive: true });
+    writeFileSync(`${inUseFile}.tmp`, JSON.stringify({ for: Math.ceil(inUseMs / 1000), targets: pages }));
+    renameSync(`${inUseFile}.tmp`, inUseFile);
+  }
+  inUseSaid = said;
+  inUseSaidAt = Date.now();
+}
+
+function forgetInUse() {
+  for (const file of [inUseFile, `${inUseFile}.tmp`]) {
+    try {
+      unlinkSync(file);
+    } catch {}
+  }
 }
 
 // ---- Playwright's servers ----
@@ -616,6 +732,10 @@ function listedTabs(text) {
     url: match[3],
   }));
 }
+
+// The DevTools a user has docked in one of their windows are a page to the port as well,
+// served by the port itself. They are nobody's to work in, and no tab.
+const isDevToolsUrl = url => typeof url === "string" && url.startsWith(`${endpoint}/devtools/`);
 
 // Every page there is, or nothing if the port isn't answering.
 async function listPages() {
@@ -840,8 +960,9 @@ async function sortPickersIfLeft(agent) {
 
 // ---- Exodium ----
 
-// Opens a window as a link would, starting Winamp if need be.
-function openWindow(url) {
+// Opens a tab as a link would be opened, starting Winamp if need be. Exodium knows the
+// start page for Claude's, and puts the tab in Claude's window.
+function openTab(url) {
   const option = winampClass ? `--class=${winampClass} ` : "";
   const line = `${option}"${url.replaceAll('"', "%22")}"`;
   return new Promise((resolve, reject) => {
@@ -851,11 +972,11 @@ function openWindow(url) {
   });
 }
 
-// Opens a window on `url` for an agent and returns its page, or nothing if none came. `isIt`
+// Opens a tab on `url` for an agent and returns its page, or nothing if none came. `isIt`
 // tells it from whatever else turns up: Winamp starting up brings its own first window along.
 async function openPage(agent, url, isIt) {
   const known = new Set((await listPages())?.map(page => page.id));
-  await openWindow(url);
+  await openTab(url);
   const deadline = Date.now() + pageWaitMs;
   while (Date.now() < deadline) {
     const fresh = (await listPages())?.find(page => !known.has(page.id) && isIt(page));
@@ -868,19 +989,19 @@ async function openPage(agent, url, isIt) {
   return null;
 }
 
-let portStayedShut = false; // a window was opened and the port never showed it
+let portStayedShut = false; // a tab was opened and the port never showed it
 
-// A window on the start page. Its address is its own, because Playwright only knows pages
+// A tab on the start page. Its address is its own, because Playwright only knows pages
 // by their addresses, and another agent may be opening one just now. It names this
-// process, which Exodium watches, to close the window when the session ends.
+// process, which Exodium watches, to close the tab when the session ends.
 async function openStartPage(agent) {
   const url = `${startPage}#pid=${process.pid}&${randomUUID()}`;
   return openPage(agent, url, candidate => candidate.url === url);
 }
 
-// The agent's window, opened at its first call, and again if it has gone since: closed
+// The agent's tab, opened at its first call, and again if it has gone since: closed
 // for it, or by the user, or with Winamp. A port that won't open is only found out once;
-// opening a window at every call won't help it. True if the window is a new one.
+// opening a tab at every call won't help it. True if the tab is a new one.
 async function ensureWindow(agent) {
   await ensureServer(agent);
   const pages = await listPages();
@@ -925,14 +1046,14 @@ async function seePopups(agent) {
 }
 
 // Playwright moves on to the next page when its current one closes, and that may be a tab
-// that is in use. An agent stays in its own windows; if none is left, its next call opens one.
+// that is in use. An agent stays in its own tabs; if none is left, its next call opens one.
 async function returnToOwnPage(agent) {
   agent.current = null;
   const page = (await listPages())?.findLast(candidate => agent.ownPages.has(candidate.id));
   if (page) await selectPage(agent, page.id);
 }
 
-// An agent's windows, and whatever pages of theirs opened.
+// An agent's tabs, and whatever pages of theirs opened.
 async function closeClaudePages(agent) {
   let ids = [...agent.ownPages];
   try {
@@ -947,7 +1068,7 @@ async function closeClaudePages(agent) {
 
 const pageTargets = async () => (await askBrowser("Target.getTargets")).targetInfos.filter(target => target.type === "page");
 
-// An agent's pages: the windows opened for it, and the pages that pages of theirs opened.
+// An agent's pages: the tabs opened for it, and the pages that pages of theirs opened.
 async function claudeTargets(agent, pages) {
   pages ??= await pageTargets();
   const claude = new Set(pages.filter(target => agent.ownPages.has(target.targetId)).map(target => target.targetId));
@@ -994,18 +1115,21 @@ async function tabsToShow(agent, tabs) {
 }
 
 // A tab list as the agent is shown it: the tabs in `keep`, or every one for null, and never
-// an extension's page, even in a list with the user's tabs. What is left out is counted.
+// an extension's page, even in a list with the user's tabs. What is left out is counted,
+// but for the DevTools the user has docked, which are a page to the port and no tab at all.
 function tabsShown(section, keep) {
   let others = 0;
   let extensions = 0;
   const lines = section.split("\n").filter(line => {
     const index = line.match(/^- (\d+): /)?.[1];
     if (index === undefined) return true;
+    const url = line.match(/^- \d+: (?:\(current\) )?\[.*\]\((.*)\)/)?.[1];
+    if (isDevToolsUrl(url)) return false;
     if (keep && !keep.has(Number(index))) {
       others++;
       return false;
     }
-    if (isExtensionUrl(line.match(/^- \d+: (?:\(current\) )?\[.*\]\((.*)\)/)?.[1])) {
+    if (isExtensionUrl(url)) {
       extensions++;
       return false;
     }
@@ -1109,6 +1233,7 @@ async function refuseExtensions(agent, name, args) {
   if (goesTo && isExtensionUrl(args.url)) return notYours("That address is a browser extension's page");
   if (name === "browser_tabs" && args.action === "select") {
     const tab = listedTabs(await toolText(agent, "browser_tabs", { action: "list" })).find(listed => listed.index === args.index);
+    if (tab && isDevToolsUrl(tab.url)) return textResult("That is the DevTools the user has open in one of their windows, not a tab.", true);
     return tab && isExtensionUrl(tab.url) ? notYours("That tab is a browser extension's page") : null;
   }
   if (name === "browser_tabs" || name === "browser_close") return null;
@@ -1299,7 +1424,11 @@ async function zoom(agent, { region, scale = 1 }) {
   const text = await toolText(agent, "browser_run_code_unsafe", { code });
   const data = text.match(/[A-Za-z0-9+/=]{100,}/)?.[0];
   if (!data) {
-    return textResult("No picture came back. A page only draws while it is in view: its window may be minimized or its tab hidden.", true);
+    return textResult(
+      "No picture came back: the page isn't drawing. Your own tabs draw wherever they are, so if this is a tab of the user's, it is out " +
+        "of view in its window, or the window is minimized; ask them to bring it into view, or try once more in a moment.",
+      true,
+    );
   }
   return {
     content: [
@@ -1534,7 +1663,13 @@ async function filmstrip(agent, { duration, frames, action, size }) {
     return true;
   }`,
   );
-  if (!started) return textResult("The page isn't in view, so it draws nothing: its window may be minimized or its tab hidden.", true);
+  if (!started) {
+    return textResult(
+      "The page isn't drawing. Your own tabs draw wherever they are, so if this is a tab of the user's, it is out of view in its " +
+        "window, or the window is minimized; ask them to bring it into view, or try once more in a moment.",
+      true,
+    );
+  }
 
   const from = Date.now();
   let acted = null;
@@ -1638,11 +1773,11 @@ async function prepareCall(agent, name, args) {
   const tabs = name === "browser_tabs";
   if (name === "browser_close") {
     const filmed = agent.video && !agent.video.ended ? agent.video.file : null;
-    await endVideo(agent, "when your windows were closed");
+    await endVideo(agent, "when your tabs were closed");
     await closeClaudePages(agent);
     agent.left = null;
     agent.emulated.clear();
-    return textResult(`Closed your windows in Exodium.${filmed ? ` The video being recorded is in ${filmed}.` : ""}`);
+    return textResult(`Closed your tabs in Exodium.${filmed ? ` The video being recorded is in ${filmed}.` : ""}`);
   }
   const fresh = await ensureWindow(agent);
   await restoreDevice(agent);
@@ -1665,11 +1800,11 @@ async function prepareCall(agent, name, args) {
     if (tapped) return tapped;
   }
   if (tabs && args.action === "new") {
-    // On the start page first, so that Exodium knows the window for one of Claude's. A
-    // window this call has just opened is the new one already.
+    // On the start page first, so that Exodium knows the tab for one of Claude's. A
+    // tab this call has just opened is the new one already.
     if (!fresh) {
       const page = await openStartPage(agent);
-      if (!page) throw new Error(`Exodium opened no window for ${args.url ?? "a new page"}.`);
+      if (!page) throw new Error(`Exodium opened no tab for ${args.url ?? "a new page"}.`);
       await selectPage(agent, page.id);
     }
     if (args.url) {
@@ -1732,14 +1867,28 @@ async function runTool(agent, name, args) {
 
 async function handleCall(agent, message, line) {
   agent.waiting--;
+  agent.calling = true;
   clearTimeout(agent.timer);
   agent.timer = null;
   mark(agent);
-  const { name, arguments: args = {} } = message.params;
-  const { result, error } = await callTool(agent, name, args, sent => forward(agent, message, line, sent));
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...(error ? { error } : { result }) }) + "\n");
-  agent.lastCall = Date.now();
-  leftUnused(agent);
+  // Exodium is told at once that the agent is at work in its tabs, and again after the
+  // call, which may have opened one, closed one or gone to another.
+  agent.working = true;
+  sayInUse();
+  let answer;
+  try {
+    const { name, arguments: args = {} } = message.params;
+    answer = await callTool(agent, name, args, sent => forward(agent, message, line, sent));
+  } catch (error) {
+    answer = { result: textResult(String(error?.message ?? error), true) };
+  } finally {
+    // Whatever became of the call, the agent's tabs are still closed for it in the end.
+    agent.calling = false;
+    agent.lastCall = Date.now();
+    sayInUse();
+    leftUnused(agent);
+  }
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...(answer.error ? { error: answer.error } : { result: answer.result }) }) + "\n");
 }
 
 // Playwright's tools as Claude is shown them.
@@ -1799,12 +1948,17 @@ input.on("line", line => {
 });
 
 // Claude Code ends a session by closing the wrapper's input, and closing its console sends
-// a hangup. Claude's windows go with the session. Exodium closes them as well once this
+// a hangup. Claude's tabs go with the session. Exodium closes them as well once this
 // process has gone, however it went, but the Exodium running may be one from before that.
 let ending = false;
 async function endSession() {
   if (ending) return;
   ending = true;
+  clearTimeout(inUseTimer);
+  inUseTimer = true; // nothing more is said
+  for (const agent of agents.values()) agent.working = false;
+  await inUseWriting;
+  forgetInUse();
   const tidy = () =>
     Promise.all(
       [...agents.values()].map(async agent => {

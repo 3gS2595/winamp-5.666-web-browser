@@ -156,6 +156,7 @@ int __cdecl Init() {
     StartSleepingTabs();        // and tabs left out of view long enough are put to sleep
     AttachLibraryOrnaments();
     StartRaisingDockedWindows();
+    FollowClaudeTabsInUse(); // which tabs Claude Code's tools say they are working in
     return GEN_INIT_SUCCESS;
 }
 

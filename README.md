@@ -817,8 +817,8 @@ Playwright's MCP server on that. It needs Node, and these steps:
    }
    ```
 
-   Without them the tools still work, but every agent of a session shares one window,
-   and windows close only when they are left unused or the session ends.
+   Without them the tools still work, but every agent of a session shares one tab,
+   and tabs close only when they are left unused or the session ends.
 
 The port is off unless `winamp.ini` names one, because **any program on this PC can use
 it while it is open, and with it every site the browser is signed in to**, and Bitwarden's
@@ -828,34 +828,52 @@ restart Winamp to close it. While it is open, a closed tab is closed outright ra
 kept, so Ctrl+Shift+T brings it back without Back and Forward.
 
 `exodium_mcp.mjs` sits between Claude Code and Playwright's server (see the top of the
-file for why). Claude gets a window of its own and keeps out of the tabs in use, each new
-page is an Exodium window, and Winamp is started if it isn't running.
+file for why). Claude gets tabs of its own and keeps out of the tabs in use, each new
+page is an Exodium tab in Claude's window, and Winamp is started if it isn't running.
 
 Every agent works apart from the others. A session's subagents call the tools through
 the same process as the main conversation, and the calls themselves don't say whose they
 are, so two agents working at once used to drive the same page and read each other's
 results. The `PreToolUse` hook writes down which agent each call is from, in
 `%TEMP%\exodium-mcp\agents`, and the wrapper gives every agent a Playwright server of its
-own: its own windows, current page, tab list, console and recording. Each agent is shown
+own: its own tabs, current page, tab list, console and recording. Each agent is shown
 only its own tabs, and different agents' calls run side by side. Calls the hook said
 nothing about are the main conversation's.
 
-An agent's windows close once it has finished with them, and nothing else's:
+An agent's tabs close once it has finished with them, and nothing else's:
 
-- `browser_close` closes the calling agent's windows.
+- `browser_close` closes the calling agent's tabs. Claude is told to call it as soon as it
+  has finished with the browser, and in practice it mostly does.
 - A subagent's close as soon as its task ends (`SubagentStop`), and its Playwright server
   stops.
-- The main conversation's close two minutes after its turn ends (`Stop`), so that a quick
+- The main conversation's close half a minute after its turn ends (`Stop`), so that a quick
   answer from the user finds them as they were.
-- Any agent's close after ten minutes unused.
+- Any agent's close after five minutes unused. (In a week of real sessions, 99 in 100 of an
+  agent's browser calls came within five minutes of its last one.)
 - None of them close while the user is in one: real mouse or key input in the page since
   the agent's last call, in the last two minutes, puts it off. Each page an agent works in
   notes the time of the last such input. A page can't simply be asked whether it has
   focus, because Playwright tells every page it connects to that it does.
 
-The agent's next call opens a new window and takes it back to the address it was on, and
-to the device it had been given, and says so in its answer. `EXODIUM_IDLE_MS` and
-`EXODIUM_TURN_END_MS` change the two waits, for testing.
+The hook's word that an agent has finished is a file the wrapper watches for, and looks
+for every few seconds besides: a watch stops silently when its folder is cleared away, and
+tabs would then stay until they had been left unused.
+
+The agent's next call opens a new tab and takes it back to the address it was on, and
+to the device it had been given, and says so in its answer. `EXODIUM_IDLE_MS`,
+`EXODIUM_TURN_END_MS` and `EXODIUM_USER_THERE_MS` change the three waits, for testing.
+
+The wrapper also tells Exodium which tabs agents are working in, for
+[Claude's mark](#claudes-window-and-its-mark) on them: each working agent's own tabs, the
+pages those opened, and the tab it is in, which may be one of the user's that it was
+pointed at. An agent is working from a call of its until its turn or task ends or its tabs
+are closed. This is said in a file of the wrapper's own,
+`%TEMP%\exodium-mcp\in-use-<port>\<pid>.json`, holding the pages' DevTools target ids and
+for how many seconds from when it was written that holds
+(`{"for": 360, "targets": ["8F0C...", ...]}`); it is written again whenever the pages
+change, and before the time runs out. Exodium watches the folder. A file, because nothing a
+page can do writes one: a page that could say "Claude is working here" could keep the
+user's hands off itself.
 
 What Claude sees of the rest is kept down:
 
@@ -874,7 +892,9 @@ What Claude sees of the rest is kept down:
 - Playwright keeps a page's file picker from opening, so that `browser_file_upload` can
   answer it, and left to itself it does that to every tab; only the page Claude is
   working in has its picker caught, so upload buttons in the other tabs open the usual one.
-- The user's password manager is theirs alone. Claude's own windows don't have it, but a
+- The DevTools the user has docked in a window are a page to the port too. They are left
+  out of the tab lists, and can't be selected.
+- The user's password manager is theirs alone. Claude's own tabs don't have it, but a
   tab of the user's that Claude is pointed at does: Bitwarden's menu there is a frame of the
   extension's in the page, and its popup and windows are the extension's pages. The wrapper
   refuses to go to an extension's page or select one (they are left out of the tab lists,
@@ -887,25 +907,56 @@ What Claude sees of the rest is kept down:
   wall against a program on the PC, which the port lets reach everything, Claude Code's own
   shell included.
 
-Exodium knows Claude's windows from the page they open on, and treats them differently:
+### Claude's window and its mark
 
+Exodium knows Claude's tabs from the page they open on, and treats them differently
+(`claude_session.cpp`):
+
+- They are all in one window, Claude's, whichever session and agent they are for, rather
+  than a window each all over the screen. Its title ends in *(Claude)*. It is made for the
+  first of them and goes with the last, and the next one opens where the last was left. A
+  page one of them opens is a tab beside it, even one that asked for a window of its own.
+  A tab the user opens there (Ctrl+T) is in Claude's profile too, and stays until they
+  close it. Tabs aren't dragged between Claude's window and the others, as with a private
+  window: dropped elsewhere, they get a window of their own kind. Links from outside never
+  go in it.
+- The window comes up without the keyboard, behind every other window (in front of the
+  desktop), so a session opening a tab doesn't interrupt whatever the user is doing; it
+  can be brought forward from the taskbar. A new tab comes into view in it unless the user
+  is in the window, looking at another. Claude's pages never take the keyboard into a
+  window the user isn't in.
+- Their pages go on drawing while their tab is out of view, and while the window is
+  minimized. Several agents work at once, each in its own tab, and take pictures of a page
+  and click in it wherever its tab is; a hidden page draws nothing, and a screenshot or a
+  click waits for a frame that never comes. So a webview of Claude's is never hidden
+  (`put_IsVisible(FALSE)` is what tells a page it is hidden): out of view, it is put past
+  the right edge of the window's inside, which cuts all of it off, at the size it would
+  have in view. Its page is told nothing.
+- A tab an agent is working in shows **Claude's mark** at its left end, a burst of rays in
+  Claude's orange that swells and fades slowly, so that the user knows to leave it alone;
+  what it says under the mouse says so too. A tab of Claude's that no agent is in, as in
+  the half minute after a turn ends, shows the mark grey and still. The mark also goes on a
+  tab of the user's that Claude was pointed at, for as long as the agent is in it, and that
+  tab's page goes on drawing out of view meanwhile, like one of Claude's. Which tabs those
+  are is what the wrapper says in its file (above); the plugin knows each tab's DevTools
+  target id by asking its webview (`Target.getTargetInfo`), and lets a mark go when the
+  time it was given for runs out or the wrapper's process ends.
 - They have a browser profile of their own, `Claude`, apart from the user's: none of the
   user's sign-ins, cookies, site data or extensions reach them, and nothing Claude does in
   them reaches the user's. Bitwarden in particular is never in them. A page one of them
   opens, and a tab copied from one with Back or Forward, is in the same profile. A runtime
-  too old to have profiles gives Claude no window rather than one in the user's profile.
-- They come up without the keyboard, behind every other window (in front of the
-  desktop), so a session opening one doesn't interrupt whatever the user is doing. Behind
-  other windows a page carries on drawing; one can be brought forward from the taskbar.
-  Claude's pages never take the keyboard into a window the user isn't in.
+  too old to have profiles gives Claude no tab rather than one in the user's profile.
 - They close when the session that opened them ends. The wrapper gives its process id in
   the start page's address (`exodium_start.html#pid=1234&...`), and Exodium closes that
   session's tabs, the ones its pages opened included, once the process has gone, however
-  it went. The wrapper also closes them itself when Claude Code ends the session.
+  it went. The wrapper also closes them itself when Claude Code ends the session. If the
+  browser process dies, they are closed rather than made again with the user's tabs: the
+  wrapper knew each page by what the dead process called it, and opens new ones.
 - Their pages are always at 100%, whatever zoom the user has set for the site, so that
-  the window is the size Claude asked for and screenshots are in the pixels it clicks in.
-  Zooming one of them lasts until its page changes, and isn't saved.
-- Closed, they don't go into the list Ctrl+Shift+T reopens from.
+  screenshots are in the pixels Claude clicks in. Zooming one of them lasts until its page
+  changes, and isn't saved.
+- Closed, they don't go into the list Ctrl+Shift+T reopens from, and Ctrl+Shift+T in
+  Claude's window brings nothing of the user's into it.
 
 Playwright only reads and writes files in its output folder (`%TEMP%\exodium-mcp`, which
 it keeps under 5 GB by removing the oldest) and the project. Files Claude names in its
@@ -932,8 +983,10 @@ And `browser_wait_for` takes `until`, a function checked in the page every 100 m
 (through a navigation too) until it returns something truthy, with `time` as the most to
 wait. Claude used to guess a time, often 8 to 14 seconds, to let a scene load.
 
-A page only draws while it is in view. Covered by another window it carries on, but while
-its window is minimized or its tab is hidden, screenshots and clicks don't work.
+A page only draws while it is shown. Claude's own tabs, and a tab of the user's while an
+agent is in it, always are: out of view in their window, covered by another window, or
+with the window minimized, screenshots and clicks work all the same. Any other tab of the
+user's that is out of view or minimized draws nothing.
 
 ## Moving to another PC
 

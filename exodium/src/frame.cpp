@@ -235,7 +235,7 @@ LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UI
         win.minimized = ::IsIconic(hwnd) || (!(position.flags & SWP_NOMOVE) && position.x <= kMinimizedCoordinate &&
                                              position.y <= kMinimizedCoordinate);
         if (win.minimized) {
-            if (!wasMinimized && !win.isFullscreen) HideAllWebViews(win);
+            if (!wasMinimized && !win.isFullscreen) HideWebViewsOfMinimized(win);
             UpdateOrnaments(win);
             return 0;
         }

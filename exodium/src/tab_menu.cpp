@@ -121,7 +121,7 @@ void ShowTabMenu(BrowserWindow& win, int tabId, POINT screenPoint) {
     add(TabCommand::kCloseOthers, L"Close other tabs", count > 1);
     add(TabCommand::kCloseToRight, L"Close tabs to the right", index + 1 < count);
     addLine();
-    add(TabCommand::kReopenClosed, L"Reopen closed tab\tCtrl+Shift+T", !g_app.closedTabs.empty() && !win.isPrivate);
+    add(TabCommand::kReopenClosed, L"Reopen closed tab\tCtrl+Shift+T", !g_app.closedTabs.empty() && !win.isPrivate && !win.forClaude);
 
     // A menu only goes away on a click elsewhere if its window is the one in front.
     const HWND client = win.client;
@@ -200,6 +200,9 @@ bool OnTabTipNeeded(BrowserWindow& win, NMHDR* header) {
         if (where.empty()) where = url.substr(0, kTipMaxTitle);
         if (!where.empty() && where != win.tabTipText) win.tabTipText.append(L"\r\n").append(where);
         if (tab.muted) win.tabTipText.append(L"\r\nMuted");
+        // What Claude's mark on the tab means.
+        if (IsClaudeUsing(tab)) win.tabTipText.append(L"\r\nClaude is working in this tab");
+        else if (tab.forClaude) win.tabTipText.append(L"\r\nClaude Code's tab");
     }
     info->lpszText = win.tabTipText.data();
     return true;

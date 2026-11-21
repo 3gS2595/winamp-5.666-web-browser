@@ -156,6 +156,7 @@ inline constexpr wchar_t kGlyphZoomIn[] = L"+";
 // ---- colours and shared GDI objects ----
 
 namespace color {
+inline constexpr COLORREF kClaude = RGB(217, 119, 87); // Claude's mark on a tab it is working in
 inline constexpr COLORREF kBackground = RGB(0, 0, 0);
 inline constexpr COLORREF kPanel = RGB(16, 16, 16);
 inline constexpr COLORREF kActiveTab = RGB(32, 32, 32);
@@ -256,8 +257,18 @@ struct Tab {
     ULONGLONG seenAt = 0;
     bool askingToSleep = false;      // its page is being asked whether anything was typed into it
     int openerId = 0;                // the tab whose page it was opened from, while that counts; see tab_order.h
-    bool forClaude = false;          // opened by Claude Code's tools, or from a page of such a tab; see zoom.cpp
-    std::uint32_t claudeSession = 0; // and the session's process, when it said; see claude_session.cpp
+    // Claude Code's: opened by its tools, from a page of such a tab, or in Claude's window.
+    // Its webview is in Claude's own profile, and its page goes on drawing while the tab is
+    // out of view. See claude_session.cpp.
+    bool forClaude = false;
+    std::uint32_t claudeSession = 0; // and the session's process, when it said
+    // Until when, by GetTickCount64, Claude's tools have said an agent is working in the
+    // tab, which may be one of the user's that it was pointed at; 0 while none is. The tab
+    // shows Claude's mark lit. See IsClaudeUsing.
+    ULONGLONG claudeUsingUntil = 0;
+    // What the DevTools protocol knows its webview by, which is how Claude's tools name a
+    // tab; empty until the webview has said, and without a debugging port.
+    std::wstring targetId;
     // In a private window (BrowserWindow::isPrivate), as every tab of one is: its webview is
     // in the profile's private session, and nothing of it is kept; see CreateBrowserWindow.
     bool isPrivate = false;
@@ -283,6 +294,8 @@ struct Tab {
         controller.Close();
         webview.Reset();
         playingAudio = false;
+        targetId.clear(); // the next webview has another
+        claudeUsingUntil = 0;
         historyCopy.reset(); // a new webview starts over at pendingUrl
         copyingHistory = false;
     }
@@ -410,6 +423,9 @@ struct BrowserWindow {
     bool isLibrary = false;
     // A private window, as Ctrl+Shift+N opens: see CreateBrowserWindow. Its title says so.
     bool isPrivate = false;
+    // Claude Code's window, which the tabs its tools open are gathered in, whichever
+    // session they are for: see claude_session.cpp. Its title says so too.
+    bool forClaude = false;
 
     // The controls are children of `client` and go when it does.
     HWND tabBar = nullptr;
@@ -572,6 +588,11 @@ struct App {
         HANDLE wait = nullptr;    // the thread pool's wait for it to end
     };
     std::map<std::uint32_t, ClaudeSession> claudeSessions;
+    // The pages Claude's tools say their agents are working in, by DevTools target id, and
+    // until when by GetTickCount64, unless they say so again before then.
+    std::map<std::wstring, ULONGLONG> claudeTabsInUse;
+    // Where Claude's window was when it last closed, which is where the next one opens.
+    std::optional<RECT> claudeWindowPlace;
 };
 extern App g_app;
 
@@ -859,8 +880,17 @@ void LayoutToolbarAndTabs(BrowserWindow& win);
 // typed in.
 void FitAddressBar(BrowserWindow& win);
 void LayoutTabStrip(BrowserWindow& win);
+// Puts the webview of the tab in view where it shows, and those of Claude's tabs out of
+// view where they don't, at the same size.
 void LayoutActiveWebView(BrowserWindow& win);
+// Takes a tab's webview out of view. One that goes on drawing there (StaysDrawn) isn't
+// hidden, which would stop its page drawing: it is put beside the window's inside, where
+// none of it shows.
+void PutWebViewOutOfView(BrowserWindow& win, Tab& tab);
+// Takes every webview of a window out of view, as when another tab is to come into view.
 void HideAllWebViews(BrowserWindow& win);
+// A window was minimized: its pages are told they are hidden, but for those that stay drawn.
+void HideWebViewsOfMinimized(BrowserWindow& win);
 // The bounds a tab's webview takes inside the window's client.
 [[nodiscard]] RECT WebViewBounds(const BrowserWindow& win);
 // Scrolls a tab strip by a number of tabs, to the left for a negative one.
@@ -1032,6 +1062,11 @@ LRESULT CALLBACK FullscreenProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
 // The address a webview is on; empty if it has none to give.
 [[nodiscard]] std::wstring SourceOf(ICoreWebView2* webview);
+// Asks a webview for its target id, which is what the DevTools protocol, and with it the
+// debugging port and an extension's debugger, know its page by. `done` is handed it, or
+// nothing if the webview couldn't be asked or didn't say, from inside this call or later
+// from the message loop.
+void AskTargetId(ICoreWebView2* webview, std::function<void(std::optional<std::wstring>)> done);
 void CreateWebViewForTab(BrowserWindow& owner, int tabId);
 // Hooks a tab's freshly made webview up to the browser.
 void WireTabEvents(int tabId);
@@ -1130,15 +1165,32 @@ void NoteTabTitle(Tab& tab, std::wstring_view url, std::wstring_view title);
 // (plugin.cpp).
 [[nodiscard]] bool WinampIsStarting() noexcept;
 
-// ---- Claude Code's windows (claude_session.cpp) ----
+// ---- Claude Code's window and tabs (claude_session.cpp) ----
 
 // Shows a window of Claude's without the keyboard, behind every other window.
 void ShowWithoutFocus(BrowserWindow& win);
+// Opens a tab for Claude Code's tools on `url`, their start page, in Claude's window, which
+// is made if there is none.
+void OpenClaudeTab(const std::wstring& url);
 // Closes the session's tabs once its process has ended.
 void WatchClaudeSession(std::uint32_t pid);
-// For Winamp's main window, which hears of a session ending: whether `msg` was that.
+// For Winamp's main window, which hears of a session ending, and of the tools saying
+// which tabs are in use: whether `msg` was either.
 bool OnClaudeSessionMessage(UINT msg, WPARAM wParam);
 void StopWatchingClaudeSessions();
+// Listens for Claude's tools saying which tabs their agents are working in, from now on.
+void FollowClaudeTabsInUse();
+// Whether an agent of Claude's is working in a tab right now, as its tools last said.
+[[nodiscard]] bool IsClaudeUsing(const Tab& tab) noexcept;
+// Whether a tab's page goes on drawing while the tab is out of view or its window is
+// minimized: one of Claude's own, or one Claude is working in. Its tools take pictures of
+// the page and click in it wherever the tab is.
+[[nodiscard]] bool StaysDrawn(const Tab& tab) noexcept;
+// A tab's webview is up: it is asked what the DevTools protocol knows it by.
+void AskTabTarget(int tabId);
+// For the spin timer: lets go of a tab's mark once its time is up, and says whether the
+// tab has one still, which pulses.
+bool TickClaudeMark(BrowserWindow& win, Tab& tab);
 
 // ---- downloads (downloads.cpp) ----
 

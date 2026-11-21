@@ -80,7 +80,7 @@ constexpr wchar_t kHasTypedText[] = LR"js((() => {
     // One with its DevTools open is being worked on, and they would lose the page they are for.
     if (tab.devtools.open) return false;
     // A private tab's session ends when the last private webview goes, and its sign-ins with it.
-    if (tab.playingAudio || tab.forClaude || tab.isPrivate || g_app.drag.tabId == tab.id) return false;
+    if (tab.playingAudio || StaysDrawn(tab) || tab.isPrivate || g_app.drag.tabId == tab.id) return false;
     return !TabHasDownloadsGoing(tab);
 }
 

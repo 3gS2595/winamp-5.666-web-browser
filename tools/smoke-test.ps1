@@ -531,15 +531,15 @@ function ShortcutAt([string]$path) {
 function PortOpen {
     [bool](Get-NetTCPConnection -LocalPort $DebugPort -State Listen -ErrorAction SilentlyContinue)
 }
-# One question to the browser over the DevTools protocol on the port at $debug, and its answer's
-# result. Sent with no Origin, which is how the port takes tools' connections.
-function CdpBrowser([string]$debug, [string]$method) {
-    $socketUrl = (Invoke-RestMethod "$debug/json/version" -TimeoutSec 5).webSocketDebuggerUrl
+# One question over the DevTools protocol, on the socket the port gives for the browser or for
+# one of its pages, and its answer's result. Sent with no Origin, which is how the port takes
+# tools' connections.
+function Cdp([string]$socketUrl, [string]$method, $params = @{}) {
     $socket = New-Object System.Net.WebSockets.ClientWebSocket
     $none = [Threading.CancellationToken]::None
     try {
         if (-not $socket.ConnectAsync([Uri]$socketUrl, $none).Wait(5000)) { return $null }
-        $request = [Text.Encoding]::UTF8.GetBytes("{`"id`":1,`"method`":`"$method`",`"params`":{}}")
+        $request = [Text.Encoding]::UTF8.GetBytes((@{ id = 1; method = $method; params = $params } | ConvertTo-Json -Compress -Depth 6))
         if (-not $socket.SendAsync([ArraySegment[byte]]::new($request), "Text", $true, $none).Wait(5000)) { return $null }
         $buffer = New-Object byte[] 65536
         $answer = New-Object IO.MemoryStream
@@ -552,6 +552,10 @@ function CdpBrowser([string]$debug, [string]$method) {
     } finally {
         $socket.Dispose()
     }
+}
+# One to the browser itself, on the port at $debug.
+function CdpBrowser([string]$debug, [string]$method) {
+    Cdp (Invoke-RestMethod "$debug/json/version" -TimeoutSec 5).webSocketDebuggerUrl $method
 }
 # Winamp's Preferences while they are open, and a control on the page they show.
 function PrefsWindow($main) {
@@ -711,7 +715,8 @@ try {
     Check (-not [W]::IsWindowVisible($frame)) "first window starts hidden"
     Check ([W]::GetWindow($frame, 4) -eq [IntPtr]::Zero) "frame has no owner (own taskbar/Alt+Tab entry)"
     Check ([W]::Title($frame) -eq "Exodium") "frame is titled Exodium before a page loads"
-    Check ((TabButtons $client).Count -eq 1) "one tab to begin with"
+    # Waited for: the window's inside is there a moment before its first tab's button is made.
+    Check (WaitFor { (TabButtons $client).Count -eq 1 } 5) "one tab to begin with"
     foreach ($id in 1001, 1002, 1003, 1005, 1006, 1100, 1101, 1102, 1103, 1200) {
         if ((Control $client $id) -eq [IntPtr]::Zero) { Check $false "control $id exists" }
     }
@@ -2528,6 +2533,20 @@ if ($started) {
             $again = @(& $pages | Where-Object { $_.url -eq $linkUrl })[0]
             if ($again) { [void](Invoke-WebRequest "$debug/json/close/$($again.id)" -UseBasicParsing -TimeoutSec 5) }
             [void](WaitFor { (TabButtons (ClientOf $linkedFrame)).Count -eq 1 } 5)
+
+            # Claude's tabs are kept together: a second page of its tools' is a tab in the
+            # window the first is in, which says whose it is, and goes on drawing behind it.
+            $claudeSecond = "$linkUrl#exodium_start.html&second"
+            [void](OpenedOk (StartOpen $claudeSecond))
+            Check ((WaitFor { (TabButtons (ClientOf $claudeFrame)).Count -eq 2 } 30) -and @(& $visible).Count -eq 2) "a second page of Claude's is a tab in Claude's window: $((TabButtons (ClientOf $claudeFrame)).Count) tabs, $(@(& $visible).Count) windows"
+            Check ([W]::Title($claudeFrame) -like "* (Claude)") "which says whose it is: '$([W]::Title($claudeFrame))'"
+            [void](WaitFor { @(& $pages | Where-Object { $_.url -eq $claudeSecond }).Count -eq 1 } 30)
+            $drawing = @(& $pages | Where-Object { $_.url -eq $claudeUrl -or $_.url -eq $claudeSecond } | ForEach-Object { (Cdp $_.webSocketDebuggerUrl "Runtime.evaluate" @{ expression = "document.visibilityState"; returnByValue = $true }).result.value })
+            Check ($drawing.Count -eq 2 -and @($drawing | Where-Object { $_ -ne "visible" }).Count -eq 0) "both of Claude's pages are drawing, the one out of view too: $($drawing -join ', ')"
+            foreach ($second in @(& $pages | Where-Object { $_.url -eq $claudeSecond })) {
+                [void](Invoke-WebRequest "$debug/json/close/$($second.id)" -UseBasicParsing -TimeoutSec 5)
+            }
+            [void](WaitFor { (TabButtons (ClientOf $claudeFrame)).Count -eq 1 } 5)
         }
         $targets = @((CdpBrowser $debug "Target.getTargets").targetInfos | Where-Object { $_.type -eq "page" })
         $claudeContext = @($targets | Where-Object { $_.url -eq $claudeUrl })[0].browserContextId

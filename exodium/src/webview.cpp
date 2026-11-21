@@ -2,6 +2,8 @@
 // that opens a window is given, and all of them again after the browser process dies.
 #include "browser.h"
 
+#include "json_reader.h"
+
 #include <WebView2EnvironmentOptions.h>
 #include <wrl/event.h>
 
@@ -61,6 +63,21 @@ HRESULT CreateController(HWND parent, TabProfile profile,
     return environment10->CreateCoreWebView2ControllerWithOptions(parent, options.Get(), done);
 }
 
+// The id the DevTools protocol knows a page by, out of its answer to Target.getTargetInfo.
+[[nodiscard]] std::optional<std::wstring> TargetIdIn(std::wstring_view json) {
+    std::optional<std::wstring> id;
+    JsonReader reader(json);
+    const bool read = reader.Object([&](const std::wstring& key) {
+        if (key != L"targetInfo") return reader.Skip();
+        return reader.Object([&](const std::wstring& name) {
+            if (name != L"targetId") return reader.Skip();
+            id = reader.String();
+            return id.has_value();
+        });
+    });
+    return read ? id : std::nullopt;
+}
+
 // Whether a page asked for one of an extension's own windows: Bitwarden's are "popouts".
 // Extensions can't say what size they asked for, so they get Bitwarden's popup's.
 [[nodiscard]] bool IsExtensionPopout(std::wstring_view url) noexcept {
@@ -102,7 +119,7 @@ void WithEnvironment(std::move_only_function<void()> onReady) {
     if (FAILED(started)) failed(started);
 }
 
-// Takes a newly made controller into its tab, out of sight until the tab is shown.
+// Takes a newly made controller into its tab, out of view until the tab is shown.
 // `createdIn` is the window it was made for.
 void AdoptController(BrowserWindow& win, Tab& tab, ICoreWebView2Controller* controller, HWND createdIn) {
     tab.controller = WebViewController(controller);
@@ -110,7 +127,7 @@ void AdoptController(BrowserWindow& win, Tab& tab, ICoreWebView2Controller* cont
     // The tab may have been dragged to another window while this was pending.
     if (win.client != createdIn) controller->put_ParentWindow(win.client);
     controller->put_Bounds(WebViewBounds(win));
-    controller->put_IsVisible(FALSE);
+    PutWebViewOutOfView(win, tab); // where a tab of Claude's draws from the start
 }
 
 void OnTabControllerCreated(int tabId, HWND createdIn, HRESULT result, ICoreWebView2Controller* controller) {
@@ -228,6 +245,20 @@ constexpr ULONGLONG kMenuLinkMs = 30'000;
 
 std::wstring SourceOf(ICoreWebView2* webview) {
     return ComString(webview, &ICoreWebView2::get_Source).value_or(std::wstring());
+}
+
+void AskTargetId(ICoreWebView2* webview, std::function<void(std::optional<std::wstring>)> done) {
+    const HRESULT asked =
+        webview ? webview->CallDevToolsProtocolMethod(
+                      L"Target.getTargetInfo", L"{}",
+                      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+                          [done](HRESULT result, LPCWSTR json) -> HRESULT {
+                              done(SUCCEEDED(result) && json ? TargetIdIn(json) : std::nullopt);
+                              return S_OK;
+                          })
+                          .Get())
+                : E_POINTER;
+    if (FAILED(asked)) done(std::nullopt);
 }
 
 HRESULT CreateWebViewInProfile(HWND parent, const wchar_t* profileName, bool isPrivate,
@@ -358,6 +389,9 @@ void OpenRequestedWindow(BrowserWindow& opener, int sourceTabId, ICoreWebView2Ne
         IsExtensionPopout(ComString(request, &ICoreWebView2NewWindowRequestedEventArgs::get_Uri).value_or(L""))) {
         popup = PopupRequest{.size = kPopoutSize};
     }
+    // What a page of Claude's opens is a tab beside it, whatever it asked for: Claude's
+    // tabs stay together in its window, rather than come up as windows over the user's.
+    if (asker && asker.tab().forClaude) popup.reset();
     BrowserWindow& win = popup ? opener : WindowInSight(opener);
     BrowserWindow* const popupWindow = popup ? CreatePopupWindow(win, *popup) : nullptr;
     const bool isPopup = popupWindow != nullptr;
@@ -386,12 +420,8 @@ void OpenRequestedWindow(BrowserWindow& opener, int sourceTabId, ICoreWebView2Ne
 
     if (isPopup) {
         SwitchToTab(host, index);
-        if (forClaude) {
-            ShowWithoutFocus(host);
-        } else {
-            ::ShowWindow(host.frame, SW_SHOWNA);
-            ::SetForegroundWindow(host.frame);
-        }
+        ::ShowWindow(host.frame, SW_SHOWNA);
+        ::SetForegroundWindow(host.frame);
     } else if (!behind) {
         SwitchToTab(host, index);
     }
@@ -436,6 +466,16 @@ void OpenRequestedWindow(BrowserWindow& opener, int sourceTabId, ICoreWebView2Ne
 // process, so each is given its pages again, which its new webview makes its history.
 void ReviveWebViews() {
     g_app.reviving = false;
+    // The tabs of Claude's sessions aren't made again: its tools knew each page by what the
+    // dead process called it, and open new ones. Made again they would be nobody's, and
+    // stay until their session ended.
+    for (const auto& win : g_app.windows) {
+        std::vector<int> ids;
+        for (const Tab& tab : win->tabs) {
+            if (tab.forClaude && tab.claudeSession != 0) ids.push_back(tab.id);
+        }
+        if (!ids.empty() && !win->closing) CloseTabs(*win, ids);
+    }
     for (const auto& win : g_app.windows) {
         ExitVideoFullscreen(*win);
         for (Tab& tab : win->tabs) PutTabToSleep(tab);

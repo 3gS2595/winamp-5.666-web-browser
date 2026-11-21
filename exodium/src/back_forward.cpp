@@ -244,7 +244,9 @@ void OnStandInRequested(int tabId, ICoreWebView2WebResourceRequestedEventArgs* a
     // A minimized window is a sliver parked off screen. The place it goes back to stands in for it.
     RECT place = ::IsIconic(from.frame) ? from.embedState.r : WindowRectOf(from.frame);
     ::OffsetRect(&place, kCascadeOffset, kCascadeOffset);
-    return CreateBrowserWindow(true, &place, true, from.isPrivate);
+    BrowserWindow* const beside = CreateBrowserWindow(true, &place, true, from.isPrivate);
+    if (beside) beside->forClaude = from.forClaude; // a window of Claude's tabs is Claude's too
+    return beside;
 }
 
 // Opens the copy in a new tab, placed the way a tab a link on the page opens is, and

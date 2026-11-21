@@ -404,21 +404,6 @@ void OnControllerCreated(int tabId, int serial, HWND createdIn, const std::wstri
     }
 }
 
-// The id tools on the debugging port know a page by, out of its answer to Target.getTargetInfo.
-[[nodiscard]] std::optional<std::wstring> TargetIdIn(std::wstring_view json) {
-    std::optional<std::wstring> id;
-    JsonReader reader(json);
-    const bool read = reader.Object([&](const std::wstring& key) {
-        if (key != L"targetInfo") return reader.Skip();
-        return reader.Object([&](const std::wstring& name) {
-            if (name != L"targetId") return reader.Skip();
-            id = reader.String();
-            return id.has_value();
-        });
-    });
-    return read ? id : std::nullopt;
-}
-
 // The number the page's DevTools session knows a node by, out of its answer to
 // DOM.getNodeForLocation.
 [[nodiscard]] std::optional<int> BackendNodeIdIn(std::wstring_view json) {
@@ -462,13 +447,9 @@ void Open(BrowserWindow& win, Tab& tab, std::wstring_view tool) {
     const int tabId = tab.id;
     // Their side of the window is set aside at once; they come into it in a moment.
     if (ActiveTab(win) == &tab) LayoutActiveWebView(win);
-    const HRESULT asked = tab.webview->CallDevToolsProtocolMethod(
-        L"Target.getTargetInfo", L"{}",
-        Callback<ProtocolHandler>([tabId, serial, tool = std::wstring(tool)](HRESULT result, LPCWSTR json) -> HRESULT {
-            OnTargetKnown(tabId, serial, SUCCEEDED(result) && json ? TargetIdIn(json) : std::nullopt, tool);
-            return S_OK;
-        }).Get());
-    if (FAILED(asked)) GiveUpDocking(tabId, serial, L"Asking a page what the debugging port knows it by", asked);
+    AskTargetId(tab.webview.Get(), [tabId, serial, tool = std::wstring(tool)](std::optional<std::wstring> targetId) {
+        OnTargetKnown(tabId, serial, targetId, tool);
+    });
 }
 
 // ---- "Inspect" in a page's menu ----

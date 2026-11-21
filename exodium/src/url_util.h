@@ -27,11 +27,11 @@ inline constexpr wchar_t kBookmarksName[] = L"exodium://bookmarks";
 // What the address bar calls one of those pages, given its address; empty for any other.
 [[nodiscard]] std::wstring_view PluginPageName(std::wstring_view url) noexcept;
 
-// The page Claude Code's windows open on, tools\exodium_start.html, known by its name. It
+// The page Claude Code's tabs open on, tools\exodium_start.html, known by its name. It
 // has a new address each time and there is nothing on it to go back to.
 inline constexpr wchar_t kToolStartPage[] = L"exodium_start.html";
 
-// The Claude Code session a window opened on kToolStartPage belongs to: the process id of
+// The Claude Code session a tab opened on kToolStartPage belongs to: the process id of
 // its browser tools, which they give as "pid=" in the page's fragment, as in
 // exodium_start.html#pid=1234&<uuid>. Nothing for any other address.
 [[nodiscard]] std::optional<std::uint32_t> ToolSessionOf(std::wstring_view url);

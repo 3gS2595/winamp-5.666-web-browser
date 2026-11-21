@@ -259,20 +259,14 @@ void OpenPopup(BrowserWindow& win) {
         CreatePopupWebView(generation);
         return;
     }
-    const HRESULT asked = tab->webview->CallDevToolsProtocolMethod(
-        L"Target.getTargetInfo", L"{}",
-        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([generation](HRESULT result,
-                                                                                      LPCWSTR json) -> HRESULT {
-            if (generation != g_generation) return S_OK;
-            const auto id = SUCCEEDED(result) && json ? JsonValue(json, L"targetId") : std::nullopt;
-            // Only what a target id is made of goes into the helper's address.
-            if (id && !id->empty() && id->find_first_not_of(L"0123456789ABCDEFabcdef-") == std::wstring::npos) {
-                g_popup.targetId = *id;
-            }
-            CreatePopupWebView(generation);
-            return S_OK;
-        }).Get());
-    if (FAILED(asked)) CreatePopupWebView(generation);
+    AskTargetId(tab->webview.Get(), [generation](std::optional<std::wstring> id) {
+        if (generation != g_generation) return;
+        // Only what a target id is made of goes into the helper's address.
+        if (id && !id->empty() && id->find_first_not_of(L"0123456789ABCDEFabcdef-") == std::wstring::npos) {
+            g_popup.targetId = std::move(*id);
+        }
+        CreatePopupWebView(generation);
+    });
 }
 
 void PaintPopup(HWND hwnd) {

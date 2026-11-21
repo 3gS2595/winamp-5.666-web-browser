@@ -492,6 +492,8 @@ void WireTabEvents(int tabId) {
         nullptr);
 
     WireTabDownloads(tabId);
+    // What Claude Code's tools know the tab by, for when they say they are working in it.
+    AskTabTarget(tabId);
 }
 
 } // namespace exodium

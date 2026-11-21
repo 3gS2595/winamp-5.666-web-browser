@@ -20,6 +20,8 @@ constexpr int kZoomSignWidth = 22;       // the − and the + on either side of 
 constexpr int kZoomLevelWidth = 44;      // and the percentage between them, up to "500%"
 // The three side by side, each sharing a border with the next.
 constexpr int kZoomButtonsWidth = 2 * kZoomSignWidth + kZoomLevelWidth - 2;
+// How far past the right edge of a window's inside a webview that stays drawn out of view is put.
+constexpr int kOutOfViewGap = 64;
 
 [[nodiscard]] int TabCount(const BrowserWindow& win) noexcept {
     return static_cast<int>(win.tabs.size());
@@ -119,6 +121,11 @@ RECT WebViewBounds(const BrowserWindow& win) {
 void LayoutActiveWebView(BrowserWindow& win) {
     if (win.isFullscreen) return; // bounds/parent are driven by the fullscreen window instead
     Tab* const tab = ActiveTab(win);
+    // The pages that go on drawing out of view are the size they would be in view, so that
+    // one looks the same to its page wherever its tab is.
+    for (Tab& other : win.tabs) {
+        if (&other != tab && StaysDrawn(other)) PutWebViewOutOfView(win, other);
+    }
     // The tab's DevTools, while they are docked, have their side of the page's place.
     const RECT page = LayoutDevTools(win, tab, WebViewBounds(win));
     if (!tab || !tab->controller) return;
@@ -128,9 +135,34 @@ void LayoutActiveWebView(BrowserWindow& win) {
     RaiseDownloadsPanel(win);
 }
 
+// A hidden webview's page is told it is hidden, and stops drawing: nothing can take a
+// picture of it, and a click sent to it waits for a frame that never comes. A webview that
+// is to go on drawing stays visible, and is put past the right edge of the window's
+// inside instead, which cuts all of it off. Nothing tells the page.
+void PutWebViewOutOfView(BrowserWindow& win, Tab& tab) {
+    if (!tab.controller) return;
+    if (!StaysDrawn(tab)) {
+        tab.controller->put_IsVisible(FALSE);
+        return;
+    }
+    RECT bounds = WebViewBounds(win);
+    ::OffsetRect(&bounds, ClientRectOf(win.client).right + kOutOfViewGap - bounds.left, 0);
+    tab.controller->put_Bounds(bounds);
+    tab.controller->put_IsVisible(TRUE);
+}
+
 void HideAllWebViews(BrowserWindow& win) {
     for (Tab& tab : win.tabs) {
-        if (tab.controller) tab.controller->put_IsVisible(FALSE);
+        PutWebViewOutOfView(win, tab);
+        if (tab.devtools.controller) tab.devtools.controller->put_IsVisible(FALSE);
+    }
+}
+
+void HideWebViewsOfMinimized(BrowserWindow& win) {
+    // Those that stay drawn are left just as they are: the window's inside keeps its size
+    // while the window is minimized.
+    for (Tab& tab : win.tabs) {
+        if (tab.controller && !StaysDrawn(tab)) tab.controller->put_IsVisible(FALSE);
         if (tab.devtools.controller) tab.devtools.controller->put_IsVisible(FALSE);
     }
 }
@@ -141,10 +173,11 @@ void StartTabSpinners(BrowserWindow& win) {
 
 void OnSpinTimer(BrowserWindow& win) {
     // Turns the spinners of the busy tabs, and gives a tab that has stopped being
-    // busy one more repaint to take its spinner away.
+    // busy one more repaint to take its spinner away. Claude's mark on a tab it is working
+    // in pulses by the same timer.
     bool anyBusy = false;
     for (Tab& tab : win.tabs) {
-        const bool busy = tab.busy();
+        const bool busy = TickClaudeMark(win, tab) || tab.busy();
         if ((busy || tab.spinning) && tab.button) ::InvalidateRect(tab.button.get(), nullptr, FALSE);
         tab.spinning = busy;
         anyBusy = anyBusy || busy;
@@ -204,8 +237,10 @@ void LayoutTabStrip(BrowserWindow& win) {
         ShowControl(arrow, fit.scrolls && !win.isFullscreen);
     }
 
-    // A tab may have come in busy, dragged over from another window.
-    if (std::ranges::any_of(win.tabs, &Tab::busy)) StartTabSpinners(win);
+    // A tab may have come in busy, dragged over from another window, or with Claude at work in it.
+    if (std::ranges::any_of(win.tabs, [](const Tab& tab) { return tab.busy() || IsClaudeUsing(tab); })) {
+        StartTabSpinners(win);
+    }
 }
 
 void ScrollTabStrip(BrowserWindow& win, int by) {

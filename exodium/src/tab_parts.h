@@ -1,7 +1,8 @@
-// Where the things a tab shows go inside it: the page's icon on the left (or the spinner
-// or crash mark in its stead), the title, and on the right the speaker of a page making
-// sound and the button that closes the tab. Nothing here has a window in it; drawing.cpp
-// draws a tab by it, and tab_drag.cpp tells a click on the close button by it.
+// Where the things a tab shows go inside it: Claude's mark at the very left, on a tab of
+// Claude Code's or one it is working in, then the page's icon (or the spinner or crash mark
+// in its stead), the title, and on the right the speaker of a page making sound and the
+// button that closes the tab. Nothing here has a window in it; drawing.cpp draws a tab by
+// it, and tab_drag.cpp tells a click on the close button by it.
 //
 // A narrow tab drops what it has no room for, as Chrome's do. The active tab keeps its
 // close button however narrow it gets, and the others only have one while they are wide
@@ -39,6 +40,7 @@ struct TabBox {
 
 // What a tab has to show besides its title.
 struct TabFace {
+    bool claude = false;      // Claude's mark: the tab is Claude Code's, or Claude is working in it
     bool icon = false;        // the page's icon, or a spinner or crash mark
     bool speaker = false;     // its page is making sound
     bool closeButton = false; // tabs have close buttons; a setting
@@ -47,6 +49,7 @@ struct TabFace {
 
 // Where each part goes. What isn't shown has an empty box.
 struct TabParts {
+    TabBox claude; // at the very left, ahead of the icon
     TabBox icon;
     TabBox speaker; // on the right, or in the icon's place when there is no room for both
     TabBox close;

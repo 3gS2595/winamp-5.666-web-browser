@@ -432,8 +432,9 @@ void CloseActiveTab(BrowserWindow& win) {
 }
 
 void ReopenLastClosedTab(BrowserWindow& win) {
-    // The tabs kept to be brought back are the other windows', and stay out of a private one.
-    if (g_app.closedTabs.empty() || win.isPrivate) return;
+    // The tabs kept to be brought back are the other windows', and stay out of a private
+    // one, and out of Claude's, whose tabs are in a profile of its own.
+    if (g_app.closedTabs.empty() || win.isPrivate || win.forClaude) return;
     // A window closed whole has its tabs side by side at the end.
     const std::shared_ptr<const ClosedWindow> window = g_app.closedTabs.back().window;
     std::vector<ClosedTab> closed;

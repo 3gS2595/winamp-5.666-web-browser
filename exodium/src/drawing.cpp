@@ -56,6 +56,37 @@ void DrawSpinner(HDC dc, int x, int y) {
     graphics.DrawArc(&ring, x + kSpinnerInset, y + kSpinnerInset, size, size, turn, kSpinnerSweep);
 }
 
+// Claude's mark, in a square the size of a page's icon: a burst of rays, as Claude's own
+// sign is. On a tab an agent is working in it is Claude's colour and swells and fades,
+// slowly, by the clock; on a tab of Claude's that none is in, it is grey and still.
+void DrawClaudeMark(HDC dc, int x, int y, bool working) {
+    constexpr int kRays = 8;
+    constexpr float kLongRay = 7.0f, kShortRay = 5.2f, kHub = 1.2f; // from the middle of the square
+    constexpr ULONGLONG kPulseMs = 1600;
+    constexpr float kPi = 3.14159265f;
+
+    Gdiplus::Graphics graphics(dc);
+    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    BYTE alpha = 255;
+    if (working) {
+        // Between two thirds of its colour and all of it.
+        const float turn = static_cast<float>(::GetTickCount64() % kPulseMs) / kPulseMs;
+        alpha = static_cast<BYTE>(255.0f * (0.83f + 0.17f * std::cos(2 * kPi * turn)));
+    }
+    const COLORREF ink = working ? color::kClaude : color::kSuggestDim;
+    Gdiplus::Pen ray(Gdiplus::Color(alpha, GetRValue(ink), GetGValue(ink), GetBValue(ink)), 1.7f);
+    ray.SetStartCap(Gdiplus::LineCapRound);
+    ray.SetEndCap(Gdiplus::LineCapRound);
+    const float middleX = x + kTabIconSize / 2.0f - 0.5f, middleY = y + kTabIconSize / 2.0f - 0.5f;
+    for (int i = 0; i < kRays; ++i) {
+        // The upright and level rays are the long ones, and those between them shorter.
+        const float angle = static_cast<float>(i) * 2 * kPi / kRays;
+        const float length = i % 2 == 0 ? kLongRay : kShortRay;
+        graphics.DrawLine(&ray, middleX + kHub * std::cos(angle), middleY + kHub * std::sin(angle),
+                          middleX + length * std::cos(angle), middleY + length * std::sin(angle));
+    }
+}
+
 // A tab's close button: a cross, on a disc while the mouse is over it, and on a lighter
 // one while it is held down.
 void DrawCloseButton(HDC dc, const TabBox& box, bool hot, bool pressed) {
@@ -84,7 +115,8 @@ void DrawCloseButton(HDC dc, const TabBox& box, bool hot, bool pressed) {
 // A tab shows its page's icon, which gives way to a spinner while the tab is busy
 // and to a mark once it has crashed. A speaker towards its other end, as in Chrome, says
 // that its page is making sound, and a close button is at the very end, lit while the
-// mouse is over it. A narrow tab leaves out what it has no room for: see tab_parts.h.
+// mouse is over it. A tab of Claude Code's, or one it is working in, has Claude's mark
+// ahead of the icon. A narrow tab leaves out what it has no room for: see tab_parts.h.
 // Each of several tabs selected together has a border of its own colour, and those not
 // in view are a shade lighter than the rest.
 void DrawOwnerButton(const DRAWITEMSTRUCT& item, const Tab* tab, const ButtonLook& look) {
@@ -108,10 +140,12 @@ void DrawOwnerButton(const DRAWITEMSTRUCT& item, const Tab* tab, const ButtonLoo
     if (tab) {
         const bool busy = tab->busy();
         const TabParts parts = PlaceTabParts({rect.left, rect.top, rect.right, rect.bottom},
-                                             {.icon = busy || tab->crashed || tab->favicon,
+                                             {.claude = tab->forClaude || IsClaudeUsing(*tab),
+                                              .icon = busy || tab->crashed || tab->favicon,
                                               .speaker = tab->playingAudio || tab->muted,
                                               .closeButton = g_app.settings.tabCloseButtons,
                                               .active = look.closeAlways});
+        if (!parts.claude.empty()) DrawClaudeMark(dc, parts.claude.left, parts.claude.top, IsClaudeUsing(*tab));
         if (const TabBox& icon = parts.icon; !icon.empty()) {
             if (busy) {
                 DrawSpinner(dc, icon.left, icon.top);

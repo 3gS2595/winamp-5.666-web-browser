@@ -393,6 +393,12 @@ key, the one its id comes from (`extension_package.h`); the store's hash of the 
 checked too. It is kept in `Plugins\exodium_data\extensions\bitwarden`, and its data (the
 account, the vault) in the browser profile, from one version to the next.
 
+A new version's folder is given to the profile again as the browser starts, and marked with
+an `exodium-given.txt` once it has been. Without that, WebView2 reads the new version's
+manifest and pages but goes on running the old version's background script from its cache:
+Bitwarden 2026.10.2's asked for a file 2026.11.0 didn't have, and the vault couldn't be
+unlocked. Giving it again keeps the extension's data.
+
 Two things are changed in Bitwarden's manifest on the way. Its key goes in, so that it has
 the id it has in Chrome, which the Bitwarden desktop app knows it by (for unlocking with
 Windows Hello through the app). And the side panel's permission comes out:

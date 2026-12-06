@@ -11,6 +11,12 @@
 // browser process does: its files can't be changed under an extension that is running.
 // Only the very first version goes in at once, as nothing is using its folder yet.
 //
+// Loading the folder again isn't enough for a new version, though: WebView2 reads its new
+// manifest but goes on running the background script of the version it was given, from its
+// cache. Bitwarden 2026.10.2's script asked for files 2026.11.0 no longer had, and failed
+// at everything until the folder was given to the profile again, which keeps its data. So
+// each folder is given once more when it is new, and marked when it has been.
+//
 // The store's packages are signed, and nothing is unpacked unless the signature made with
 // Bitwarden's own key checks out (extension_package.h).
 #include "browser.h"
@@ -49,6 +55,10 @@ constexpr wchar_t kStagedFolder[] = L"bitwarden.new";       // the next version,
 constexpr wchar_t kUnpackingFolder[] = L"bitwarden.unpacking"; // the next version, while it is unpacked
 constexpr wchar_t kOldFolder[] = L"bitwarden.old";          // the last version, while the next takes its place
 constexpr wchar_t kTabHelperFolder[] = L"exodium_tab_helper";
+// In an extension's folder once the profile has been given it. A folder with new files comes
+// without it: Bitwarden's, whether its first version or one put in place of the last, and
+// the helper's, whenever the plugin writes it anew.
+constexpr wchar_t kGivenMark[] = L"exodium-given.txt";
 
 // ---- Exodium's own extension ----
 
@@ -96,8 +106,13 @@ chrome.debugger.getTargets(targets => {
     return ManifestVersion(ReadSmallFile(folder / L"manifest.json"));
 }
 
+[[nodiscard]] bool GivenToProfile(const std::filesystem::path& folder) {
+    std::error_code ignored;
+    return std::filesystem::exists(folder / kGivenMark, ignored);
+}
+
 // Writes the helper's files where they differ from what is there, as after an update of the
-// plugin. WebView2 reads them again as the browser process starts.
+// plugin, and has the folder given to the profile again if any did.
 void WriteTabHelper() {
     const std::filesystem::path folder = ExtensionsDir() / kTabHelperFolder;
     std::error_code ignored;
@@ -107,6 +122,7 @@ void WriteTabHelper() {
                                          std::pair{L"tab.js", kTabHelperScript}}) {
         const std::filesystem::path path = folder / name;
         if (ReadSmallFile(path) == contents) continue;
+        std::filesystem::remove(folder / kGivenMark, ignored);
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
     }
@@ -419,11 +435,12 @@ void AddExtension(const std::filesystem::path& folder, bool isBitwarden) {
     if (!profile) return;
     profile->AddBrowserExtension(
         folder.c_str(), Callback<ICoreWebView2ProfileAddBrowserExtensionCompletedHandler>(
-                            [isBitwarden](HRESULT result, ICoreWebView2BrowserExtension* extension) -> HRESULT {
+                            [isBitwarden, folder](HRESULT result, ICoreWebView2BrowserExtension* extension) -> HRESULT {
                                 if (FAILED(result) || !extension) {
                                     LogFailure(L"Adding an extension", FAILED(result) ? result : E_FAIL);
                                     return S_OK;
                                 }
+                                std::ofstream(folder / kGivenMark, std::ios::binary | std::ios::trunc);
                                 if (!g_app.extensions.profile) return S_OK; // the browser process went meanwhile
                                 if (isBitwarden) g_app.extensions.bitwarden = extension;
                                 else g_app.extensions.tabHelper = extension;
@@ -433,14 +450,13 @@ void AddExtension(const std::filesystem::path& folder, bool isBitwarden) {
                             .Get());
 }
 
-// Gives the profile the extensions the settings ask for, and turns them on or off. `fresh`:
-// Bitwarden's folder has just been filled, so it is added even if the profile says it has
-// it, as it may be one whose folder had gone.
-void SortOutProfile(bool fresh = false) {
+// Gives the profile the extensions the settings ask for, and turns them on or off. A folder
+// the profile hasn't been given as it is now is given to it even if it has the extension.
+void SortOutProfile() {
     ICoreWebView2Profile7* const profile = g_app.extensions.profile.Get();
     if (!profile) return;
     profile->GetBrowserExtensions(Callback<ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler>(
-                                      [fresh](HRESULT result, ICoreWebView2BrowserExtensionList* list) -> HRESULT {
+                                      [](HRESULT result, ICoreWebView2BrowserExtensionList* list) -> HRESULT {
                                           Extensions& extensions = g_app.extensions;
                                           if (FAILED(result) || !list || !extensions.profile) return S_OK;
                                           ComPtr<ICoreWebView2BrowserExtension> bitwarden, tabHelper;
@@ -458,10 +474,15 @@ void SortOutProfile(bool fresh = false) {
 
                                           const bool wanted = g_app.settings.bitwarden;
                                           const std::filesystem::path dir = ExtensionsDir();
-                                          if (wanted && (fresh || !bitwarden) && VersionIn(dir / kBitwardenFolder)) {
-                                              AddExtension(dir / kBitwardenFolder, true);
+                                          const std::filesystem::path bitwardenFolder = dir / kBitwardenFolder;
+                                          const std::filesystem::path tabHelperFolder = dir / kTabHelperFolder;
+                                          if (wanted && (!bitwarden || !GivenToProfile(bitwardenFolder)) &&
+                                              VersionIn(bitwardenFolder)) {
+                                              AddExtension(bitwardenFolder, true);
                                           }
-                                          if (wanted && !tabHelper) AddExtension(dir / kTabHelperFolder, false);
+                                          if (wanted && (!tabHelper || !GivenToProfile(tabHelperFolder))) {
+                                              AddExtension(tabHelperFolder, false);
+                                          }
                                           SetEnabled(bitwarden.Get(), wanted);
                                           SetEnabled(tabHelper.Get(), wanted);
                                           RefreshBitwarden();
@@ -529,7 +550,7 @@ void FollowExtensionSettings() {
 
 bool OnExtensionsMessage(UINT msg) {
     if (msg == 0 || msg != InstalledMessage()) return false;
-    if (!g_app.shutDown) SortOutProfile(true);
+    if (!g_app.shutDown) SortOutProfile();
     return true;
 }
 

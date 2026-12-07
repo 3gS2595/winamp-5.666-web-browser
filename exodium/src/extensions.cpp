@@ -88,6 +88,91 @@ chrome.debugger.getTargets(targets => {
 });
 )";
 
+// ---- Exodium's fix for chrome.windows, in Bitwarden's folder ----
+//
+// Bitwarden opens windows of its own (for a passkey, for unlocking, for an item popped out)
+// with chrome.windows.create, and closes them with chrome.windows.remove. In WebView2 the
+// first hands back nothing for the window it opened, and Bitwarden's passkey window, which
+// needs its id, never gets its request. The second drops the window's page but leaves the
+// window open with nothing in it, as WebView2 tells the browser nothing (both measured on
+// runtime 158). This script, run before Bitwarden's own in its service worker, makes both do
+// what they do in Chrome, with the same calls Bitwarden can make itself: it reads nothing of
+// the vault, keeps nothing, and talks to nothing outside the extension. Bitwarden's own files
+// stay as they came; the manifest names a little script of Exodium's as the service worker,
+// which runs this and then Bitwarden's.
+constexpr std::string_view kWindowsFixName = "exodium_windows.js";
+constexpr std::string_view kWorkerName = "exodium_background.js";
+constexpr std::string_view kWindowsFixScript = R"js(// Exodium (exodium\src\extensions.cpp): chrome.windows as Chrome has it, where WebView2
+// falls short. Run before the extension's own service worker.
+(() => {
+  const windows = globalThis.chrome && chrome.windows;
+  if (!windows || typeof windows.create !== "function" || typeof windows.remove !== "function") return;
+  const create = windows.create.bind(windows);
+  const remove = windows.remove.bind(windows);
+  const own = chrome.runtime.getURL("");
+  const closer = chrome.runtime.getURL("exodium_close.html");
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // Chrome's way: the callback if one is given, a promise if not.
+  const either = (promise, callback) => {
+    if (typeof callback !== "function") return promise;
+    promise.then(callback, () => callback(undefined));
+  };
+  // An address up to its '#': the page, whichever of its routes it has gone on to since.
+  const pageOf = url => String(url ?? "").split("#")[0];
+
+  // WebView2 opens the window but hands back nothing. It is the one there afterwards that
+  // wasn't before, with the page it was asked for in it. If none turns up, nothing it is.
+  const madeFor = async (options, before) => {
+    const asked = [].concat(options?.url ?? []).map(url => pageOf(new URL(url, own).href));
+    if (!asked.length) return undefined;
+    for (let tries = 0; tries < 50; tries++) {
+      const found = (await windows.getAll({ populate: true })).find(
+        w => !before.has(w.id) && (w.tabs ?? []).some(t => asked.includes(pageOf(t.url || t.pendingUrl))));
+      if (found) return found;
+      await pause(100);
+    }
+    return undefined;
+  };
+  windows.create = (options, callback) =>
+    either((async () => {
+      const before = await windows.getAll().then(all => new Set(all.map(w => w.id)), () => null);
+      const made = await create(options);
+      if (made || !before) return made;
+      return madeFor(options, before).catch(() => undefined);
+    })(), callback);
+
+  // Removing a window of the extension's own drops its page but leaves the window open, with
+  // nothing in it. Its page goes to one that closes its own window instead, which the browser
+  // hears of as from any page. Any other window is removed as asked, and so is this one if it
+  // hasn't gone in 3 seconds.
+  windows.remove = (windowId, callback) =>
+    either((async () => {
+      const win = await windows.get(windowId, { populate: true }).catch(() => undefined);
+      const tab = win?.tabs?.length === 1 ? win.tabs[0] : undefined;
+      if (!tab?.url?.startsWith(own)) return remove(windowId);
+      const gone = new Promise(resolve => {
+        const heard = id => { if (id === windowId) done(true); };
+        const timer = setTimeout(() => done(false), 3000);
+        function done(went) {
+          windows.onRemoved.removeListener(heard);
+          clearTimeout(timer);
+          resolve(went);
+        }
+        windows.onRemoved.addListener(heard);
+      });
+      await chrome.tabs.update(tab.id, { url: closer });
+      if (!(await gone)) await remove(windowId);
+    })(), callback);
+})();
+)js";
+// The page the fix sends a window it removes to. Not one a web page can open: it isn't among
+// the extension's web-accessible resources.
+constexpr std::string_view kCloserPageName = "exodium_close.html";
+constexpr std::string_view kCloserPage = "<!doctype html><meta charset=\"utf-8\"><title>Bitwarden</title>"
+                                         "<body style=\"background:#101010\"></body><script src=\"exodium_close.js\"></script>\n";
+constexpr std::string_view kCloserScriptName = "exodium_close.js";
+constexpr std::string_view kCloserScript = "window.close();\n";
+
 [[nodiscard]] std::filesystem::path ExtensionsDir() {
     std::error_code ignored;
     const std::filesystem::path dir = DataDir() / L"extensions";
@@ -111,21 +196,71 @@ chrome.debugger.getTargets(targets => {
     return std::filesystem::exists(folder / kGivenMark, ignored);
 }
 
+// The folder's files have changed: it is to be given to the profile again.
+void TakeGivenMarkFrom(const std::filesystem::path& folder) {
+    std::error_code ignored;
+    std::filesystem::remove(folder / kGivenMark, ignored);
+}
+
+// Writes `contents` to the file unless it holds them already: whether it changed. Written
+// beside it first and put in its place, so a crash halfway leaves the old file whole.
+bool WriteIfDifferent(const std::filesystem::path& path, std::string_view contents) {
+    if (ReadSmallFile(path) == contents) return false;
+    std::filesystem::path writing = path;
+    writing += L".writing";
+    {
+        std::ofstream out(writing, std::ios::binary | std::ios::trunc);
+        out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+        out.close();
+        if (out.fail()) return false;
+    }
+    std::error_code error;
+    std::filesystem::rename(writing, path, error);
+    return !error;
+}
+
 // Writes the helper's files where they differ from what is there, as after an update of the
 // plugin, and has the folder given to the profile again if any did.
 void WriteTabHelper() {
     const std::filesystem::path folder = ExtensionsDir() / kTabHelperFolder;
     std::error_code ignored;
     std::filesystem::create_directories(folder, ignored);
+    bool changed = false;
     for (const auto& [name, contents] : {std::pair{L"manifest.json", kTabHelperManifest},
                                          std::pair{L"tab.html", kTabHelperPage},
                                          std::pair{L"tab.js", kTabHelperScript}}) {
-        const std::filesystem::path path = folder / name;
-        if (ReadSmallFile(path) == contents) continue;
-        std::filesystem::remove(folder / kGivenMark, ignored);
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+        changed |= WriteIfDifferent(folder / name, contents);
     }
+    if (changed) TakeGivenMarkFrom(folder);
+}
+
+// Puts the fix for chrome.windows in an extension's folder, its service worker running it
+// first, and has the folder given to the profile again if that changed anything. Only for a
+// service worker at the folder's top, beside which the one that runs it goes: Bitwarden's
+// finds the rest of its scripts from where its service worker is.
+void PutWindowsFixIn(const std::filesystem::path& folder) {
+    const std::filesystem::path manifestPath = folder / L"manifest.json";
+    const std::string manifest = ReadSmallFile(manifestPath);
+    const std::optional<ServiceWorker> worker = ManifestServiceWorker(manifest);
+    if (!worker || worker->script.contains('/')) return;
+    // Each file as it is to be: whether any had to be written, and whether all now are.
+    bool changed = false, allThere = true;
+    const auto put = [&](std::string_view name, std::string_view contents) {
+        const std::filesystem::path path = folder / FromUtf8(name);
+        changed |= WriteIfDifferent(path, contents);
+        allThere = allThere && ReadSmallFile(path) == contents;
+    };
+    put(kWindowsFixName, kWindowsFixScript);
+    put(kCloserPageName, kCloserPage);
+    put(kCloserScriptName, kCloserScript);
+    if (worker->script != kWorkerName) {
+        put(kWorkerName, ServiceWorkerRunning(kWindowsFixName, *worker));
+        // The manifest last, and only once all it is to run is there: a service worker that
+        // can't load its scripts would leave Bitwarden with no background at all.
+        const std::optional<std::string> pointed = WithServiceWorker(manifest, kWorkerName);
+        if (pointed && allThere) changed |= WriteIfDifferent(manifestPath, *pointed);
+    }
+    if (changed) TakeGivenMarkFrom(folder);
 }
 
 // The version fetched last time takes the place of the one in use. Run before the browser
@@ -268,6 +403,7 @@ Look LookForNewVersion() {
     std::error_code error;
     std::filesystem::remove_all(unpacking, error);
     if (!UnpackStoreExtension(*package, kBitwardenId, unpacking)) return Look::Failed;
+    PutWindowsFixIn(unpacking);
     if (Stopping()) return Look::Done; // put in place on the next look, or taken apart then
 
     if (!current) {
@@ -496,6 +632,7 @@ void SortOutProfile() {
 void StartExtensions() {
     PutStagedVersionInPlace();
     WriteTabHelper();
+    PutWindowsFixIn(ExtensionsDir() / kBitwardenFolder); // a folder from before the fix, or a newer fix
     g_started = true;
     if (g_app.settings.bitwarden) StartFetching();
 }

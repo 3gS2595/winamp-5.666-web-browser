@@ -124,6 +124,20 @@ struct ZipEntry {
 // JSON object.
 [[nodiscard]] std::optional<std::string> PrepareManifest(std::string_view manifest, std::string_view keyBase64);
 
+struct ServiceWorker {
+    std::string script; // its path in the extension's folder, '/' between folders
+    bool isModule = false;
+};
+// The manifest's background service worker, if it names one by a plain path inside the
+// extension's folder (nothing escaped in it).
+[[nodiscard]] std::optional<ServiceWorker> ManifestServiceWorker(std::string_view manifest);
+// The manifest with `script` as its background service worker, everything else as it was.
+// Nothing if it has no service worker, or `script` isn't a plain path.
+[[nodiscard]] std::optional<std::string> WithServiceWorker(std::string_view manifest, std::string_view script);
+// A service worker's script that runs `first`, a script beside it, and then the worker
+// `then`: with importScripts, or as a module if `then` is one.
+[[nodiscard]] std::string ServiceWorkerRunning(std::string_view first, const ServiceWorker& then);
+
 // ---- all of it ----
 
 // Checks a package from the store and unpacks it into `folder`, which mustn't exist yet,

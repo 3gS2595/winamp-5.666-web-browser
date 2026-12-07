@@ -329,6 +329,52 @@ TEST_CASE(PreparesAManifestForWebView2) {
     EXPECT(PrepareManifest("{}", "QUJD") == "{\n   \"key\": \"QUJD\"\n}\n");
 }
 
+TEST_CASE(ReadsAManifestsServiceWorker) {
+    const auto classic = ManifestServiceWorker(R"({"background": {"service_worker": "background.js"}, "version": "1"})");
+    EXPECT(classic && classic->script == "background.js" && !classic->isModule);
+    const auto module = ManifestServiceWorker(R"({"background": { "type": "module", "service_worker": "js/bg.js" }})");
+    EXPECT(module && module->script == "js/bg.js" && module->isModule);
+    EXPECT(ManifestServiceWorker("\xEF\xBB\xBF{\"background\": {\"service_worker\": \"a.js\"}}")->script == "a.js");
+    // None, or none that is a plain path inside the folder.
+    EXPECT(!ManifestServiceWorker(R"({"name": "x"})"));
+    EXPECT(!ManifestServiceWorker(R"({"background": {"scripts": ["a.js"]}})"));
+    EXPECT(!ManifestServiceWorker(R"({"background": {"service_worker": 3}})"));
+    EXPECT(!ManifestServiceWorker(R"({"background": {"service_worker": ""}})"));
+    EXPECT(!ManifestServiceWorker(R"({"background": {"service_worker": "../a.js"}})"));
+    EXPECT(!ManifestServiceWorker(R"({"background": {"service_worker": "C:/a.js"}})"));
+    EXPECT(!ManifestServiceWorker(R"({"background": {"service_worker": "a\u002ejs"}})"));
+    EXPECT(!ManifestServiceWorker(R"({"background": {"service_worker": "a.js", "type": 1}})"));
+    // Only the manifest's own.
+    EXPECT(!ManifestServiceWorker(R"({"x": {"background": {"service_worker": "a.js"}}})"));
+}
+
+TEST_CASE(PutsAnotherServiceWorkerInAManifest) {
+    constexpr std::string_view manifest = R"({
+   "name": "Bitwarden",
+   "background": { "service_worker": "background.js" },
+   "version": "2026.11.0"
+})";
+    const auto changed = WithServiceWorker(manifest, "exodium_background.js");
+    EXPECT(changed == R"({
+   "name": "Bitwarden",
+   "background": { "service_worker": "exodium_background.js" },
+   "version": "2026.11.0"
+})");
+    if (changed) EXPECT(ManifestServiceWorker(*changed)->script == "exodium_background.js");
+    EXPECT(WithServiceWorker(R"({"background": {"type": "module", "service_worker": "a.js"}})", "b.js") ==
+           R"({"background": {"type": "module", "service_worker": "b.js"}})");
+    EXPECT(!WithServiceWorker(R"({"name": "x"})", "b.js"));
+    EXPECT(!WithServiceWorker(manifest, "b\".js"));
+    EXPECT(!WithServiceWorker(manifest, "../b.js"));
+}
+
+TEST_CASE(WritesAServiceWorkerThatRunsAScriptFirst) {
+    EXPECT(ServiceWorkerRunning("fix.js", {.script = "background.js"}) ==
+           "importScripts(\"fix.js\", \"background.js\");\n");
+    EXPECT(ServiceWorkerRunning("fix.js", {.script = "background.js", .isModule = true}) ==
+           "import \"./fix.js\";\nimport \"./background.js\";\n");
+}
+
 TEST_CASE(ChecksAPackagesSignature) {
     const TestKey key;
     const TestKey other;

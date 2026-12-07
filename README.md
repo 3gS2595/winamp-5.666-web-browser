@@ -399,6 +399,17 @@ manifest and pages but goes on running the old version's background script from 
 Bitwarden 2026.10.2's asked for a file 2026.11.0 didn't have, and the vault couldn't be
 unlocked. Giving it again keeps the extension's data.
 
+Bitwarden's own windows (the one for a passkey, an item popped out) need two things
+WebView2's `chrome.windows` doesn't do: `create` hands back nothing for the window it
+opened, so the passkey window never got its request, and `remove` drops the window's page
+but leaves the window open. So Exodium puts a fix in front of Bitwarden's service worker:
+`exodium_windows.js` finds the window `create` opened and hands it back, and sends a window
+of Bitwarden's that is removed to `exodium_close.html`, which closes it as any page closes
+its own window. The manifest names `exodium_background.js` as the service worker, which runs
+the fix and then Bitwarden's own; Bitwarden's files stay as they came. The fix makes only
+the calls Bitwarden can make itself, and reads, keeps and sends nothing. It is put in as a
+new version is unpacked and checked as Winamp starts (`PutWindowsFixIn`, `extensions.cpp`).
+
 Two things are changed in Bitwarden's manifest on the way. Its key goes in, so that it has
 the id it has in Chrome, which the Bitwarden desktop app knows it by (for unlocking with
 Windows Hello through the app). And the side panel's permission comes out:

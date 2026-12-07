@@ -942,6 +942,83 @@ std::optional<std::string> PrepareManifest(std::string_view manifest, std::strin
     return out;
 }
 
+namespace {
+
+// The member named `name`: the last of that name, as the JSON reader keeps.
+[[nodiscard]] const json::Member* Named(const std::vector<json::Member>& members, std::string_view name) {
+    const json::Member* found = nullptr;
+    for (const json::Member& member : members) {
+        if (member.name == name) found = &member;
+    }
+    return found;
+}
+
+// The member's value in `text`, if it is a string with nothing escaped in it.
+[[nodiscard]] std::optional<std::string_view> PlainString(std::string_view text, const json::Member& member) {
+    if (text[member.valueBegin] != '"') return std::nullopt;
+    const std::string_view value = text.substr(member.valueBegin + 1, member.end - member.valueBegin - 2);
+    if (value.find('\\') != kNone) return std::nullopt;
+    return value;
+}
+
+[[nodiscard]] bool IsPlainPath(std::string_view path) {
+    return !path.empty() && path.find_first_of("\"\\") == kNone && SafeArchivePath(path).has_value();
+}
+
+struct FoundServiceWorker {
+    ServiceWorker worker;
+    std::size_t valueBegin = 0; // where its value is in the manifest, quotes and all
+    std::size_t valueEnd = 0;
+};
+
+[[nodiscard]] std::optional<FoundServiceWorker> FindServiceWorker(std::string_view manifest) {
+    const auto members = json::Members(manifest);
+    const json::Member* const background = members ? Named(*members, "background") : nullptr;
+    if (!background) return std::nullopt;
+    const std::string_view object = manifest.substr(background->valueBegin, background->end - background->valueBegin);
+    const auto inside = json::Members(object);
+    const json::Member* const worker = inside ? Named(*inside, "service_worker") : nullptr;
+    if (!worker) return std::nullopt;
+    const auto script = PlainString(object, *worker);
+    if (!script || !IsPlainPath(*script)) return std::nullopt;
+    FoundServiceWorker found{.worker = {.script = std::string(*script)},
+                             .valueBegin = background->valueBegin + worker->valueBegin,
+                             .valueEnd = background->valueBegin + worker->end};
+    if (const json::Member* const type = Named(*inside, "type")) {
+        const auto value = PlainString(object, *type);
+        if (!value) return std::nullopt;
+        found.worker.isModule = *value == "module";
+    }
+    return found;
+}
+
+} // namespace
+
+std::optional<ServiceWorker> ManifestServiceWorker(std::string_view manifest) {
+    const auto found = FindServiceWorker(WithoutBom(manifest));
+    if (!found) return std::nullopt;
+    return found->worker;
+}
+
+std::optional<std::string> WithServiceWorker(std::string_view manifest, std::string_view script) {
+    manifest = WithoutBom(manifest);
+    const auto found = FindServiceWorker(manifest);
+    if (!found || !IsPlainPath(script)) return std::nullopt;
+    std::string out(manifest.substr(0, found->valueBegin));
+    out += '"';
+    out += script;
+    out += '"';
+    out += manifest.substr(found->valueEnd);
+    return out;
+}
+
+std::string ServiceWorkerRunning(std::string_view first, const ServiceWorker& then) {
+    if (then.isModule) {
+        return "import \"./" + std::string(first) + "\";\nimport \"./" + then.script + "\";\n";
+    }
+    return "importScripts(\"" + std::string(first) + "\", \"" + then.script + "\");\n";
+}
+
 // ---- all of it ----
 
 std::optional<std::string> UnpackStoreExtension(ByteSpan crx, std::string_view id, const std::filesystem::path& folder) {

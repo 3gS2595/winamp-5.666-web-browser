@@ -31,88 +31,8 @@ $shots = Join-Path $ScratchDir "shots"
 $media = Join-Path $ScratchDir "media"
 
 if (-not $OnScreen -and -not $OnOwnDesktop) {
-    Add-Type @"
-using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class FoldersDesktop {
-    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    public static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr mode, uint flags, uint access, IntPtr security);
-    [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct STARTUPINFO {
-        public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
-        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
-        public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern bool CreateProcessW(string application, StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes,
-                                      bool inheritHandles, uint flags, IntPtr environment, string directory, ref STARTUPINFO startup,
-                                      out PROCESS_INFORMATION info);
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-    public static Process Start(string desktop, string commandLine, string directory) {
-        var startup = new STARTUPINFO();
-        startup.cb = Marshal.SizeOf(startup);
-        startup.lpDesktop = desktop;
-        PROCESS_INFORMATION info;
-        if (!CreateProcessW(null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero,
-                            directory, ref startup, out info)) {
-            throw new System.ComponentModel.Win32Exception();
-        }
-        try {
-            Process process = Process.GetProcessById(info.dwProcessId);
-            IntPtr kept = process.Handle;
-            return process;
-        } finally {
-            CloseHandle(info.hThread);
-            CloseHandle(info.hProcess);
-        }
-    }
-}
-"@
-    $desktop = [FoldersDesktop]::CreateDesktopW($Instance, [IntPtr]::Zero, [IntPtr]::Zero, 0, 0x10000000, [IntPtr]::Zero)
-    if ($desktop -eq [IntPtr]::Zero) { throw "Couldn't make a desktop to run on. -OnScreen runs without one." }
-    $log = Join-Path ([IO.Path]::GetTempPath()) "playlist-folders-test-$Instance.log"
-    Remove-Item $log -ErrorAction SilentlyContinue
-    $quote = { param($text) "'" + ($text -replace "'", "''") + "'" }
-    $arguments = "-OnOwnDesktop -PluginPath $(& $quote (Resolve-Path $PluginPath).Path) -WinampDir $(& $quote $WinampDir) " +
-                 "-SettingsDir $(& $quote $SettingsDir) -ScratchDir $(& $quote $ScratchDir) -Instance $(& $quote $Instance)"
-    if ($RealPlaylists) { $arguments += " -RealPlaylists" }
-    $command = "& $(& $quote $PSCommandPath) $arguments *> $(& $quote $log); exit `$LASTEXITCODE"
-    $commandLine = "`"$PSHOME\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -Command `"$command`""
-    "(running on a desktop of its own, out of sight; -OnScreen to watch it)"
-    $child = $null; $reader = $null; $exitCode = 1
-    try {
-        $child = [FoldersDesktop]::Start($Instance, $commandLine, (Get-Location).Path)
-        $pending = ""
-        while ($true) {
-            $finished = $child.HasExited
-            if (-not $reader -and (Test-Path $log)) {
-                $reader = New-Object IO.StreamReader((New-Object IO.FileStream($log, "Open", "Read", "ReadWrite")), $true)
-            }
-            if ($reader) {
-                $lines = ($pending + $reader.ReadToEnd()) -split "`r?`n"
-                $pending = $lines[-1]
-                $lines | Select-Object -SkipLast 1
-            }
-            if ($finished) { break }
-            Start-Sleep -Milliseconds 300
-        }
-        if ($pending) { $pending }
-        $exitCode = $child.ExitCode
-    } finally {
-        if ($reader) { $reader.Dispose() }
-        if ($child -and -not $child.HasExited) { & taskkill /pid $child.Id /t /f | Out-Null }
-        foreach ($left in @(Get-Process winamp -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$wa\winamp.exe" })) {
-            "  (stopping the test Winamp, left running on the test desktop)"
-            $left.Kill()
-        }
-        [void][FoldersDesktop]::CloseDesktop($desktop)
-    }
-    exit $exitCode
+    & "$PSScriptRoot\own-desktop.ps1" -Script $PSCommandPath -Parameters $PSBoundParameters -Desktop $Instance -Winamp "$wa\winamp.exe"
+    exit $LASTEXITCODE
 }
 
 Add-Type -ReferencedAssemblies System.Drawing @"
@@ -226,9 +146,9 @@ function Shot($window, [string]$name) {
 if (-not (Test-Path "$wa\winamp.exe")) {
     "Copying $WinampDir to $wa ..."
     # Left out: Exodium (its browser and its data), and the plug-ins that play a sound at
-    # start-up, take global keys, or report crashes by mail.
+    # start-up, take global keys, report crashes by mail, or move Winamp's windows.
     $skipDirs = @("$WinampDir\Plugins\exodium_data", "$WinampDir\wv2_userdata")
-    robocopy $WinampDir $wa /E /XD $skipDirs /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll "gen_browser.dll*" "in_exodium.dll*" "exodium_*" "*.bak" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+    robocopy $WinampDir $wa /E /XD $skipDirs /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll gen_screen_layouts.dll "gen_browser.dll*" "in_exodium.dll*" "exodium_*" "*.bak" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
     robocopy $SettingsDir $ini /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
 }
 Set-Content -Path "$wa\paths.ini" -Value "[Winamp]`r`ninidir=$ini" -Encoding ascii

@@ -1130,6 +1130,9 @@ powershell -ExecutionPolicy Bypass -File tools\smoke-test.ps1
 It runs on a desktop of its own, which Windows never shows, so it can be left running
 while you work: its windows don't come up in front of yours or take the keyboard, and
 yours can't get in the way of its drags. `-OnScreen` runs it where it can be watched.
+Every test script here does: each starts itself again through `tools\own-desktop.ps1`,
+which makes the desktop, passes on what the run prints, and ends a scratch Winamp left
+behind by a run that was stopped.
 
 Picking up where it left off has a test of its own, which runs Winamp four times in a
 scratch copy of its own, on a desktop of its own as the smoke test does, beside it if need
@@ -1176,6 +1179,7 @@ tests\vis_probe\          the visualization plugin the smoke test writes down wh
 tools\smoke-test.ps1      the smoke test
 tools\session-test.ps1    the test of the windows and tabs coming back as Winamp starts
 tools\devtools-test.ps1   the test of the DevTools docked in the window
+tools\own-desktop.ps1     runs a test script on a desktop of its own, out of sight; the test scripts start themselves through it
 tools\register-browser.ps1  registers Exodium with Windows as a browser, and puts it in the Start menu
 tools\make-icon.ps1       draws exodium_open.exe's icon
 tools\cut-corner-skin.py  cuts a skin for the corner ornaments out of an image AI's picture of the four corners

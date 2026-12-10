@@ -1040,6 +1040,22 @@ What doesn't move:
 - **Choosing Exodium as the default browser**, and Winamp's own file types, which
   Windows and Winamp leave to the user.
 
+## Updating another PC
+
+A PC that has Exodium gets a newer build from a release on GitHub, without Visual Studio.
+With Winamp closed, unpack the release's zip anywhere and double-click `update.cmd`. It
+copies what differs in the zip's `Plugins` folder into Winamp's, which it looks for
+where `import-setup.ps1` puts it (`update.cmd -WinampDir <folder>` for anywhere else),
+and keeps each file it replaces beside the new one as `<name>.<date>-before-update.bak`.
+`Plugins\exodium_data` and the settings are left alone. If Winamp is still running it
+says so and copies nothing.
+
+A release's zip holds `tools\update.cmd` and `tools\update.ps1`, and a `Plugins` folder
+with `gen_browser.dll`, `WebView2Loader.dll`, `in_exodium.dll`, `exodium_open.exe`,
+`gen_llama.dll`, `gen_playlist_covers.dll` and `ml_playlist_folders.dll` from
+`bin\Win32\Release`, and `exodium_mcp.mjs`, `exodium_hook.mjs` and `exodium_start.html`
+from `tools`.
+
 ## Testing
 
 Unit tests cover everything that needs neither a window nor a webview: addresses and what
@@ -1162,6 +1178,8 @@ tools\make-icon.ps1       draws exodium_open.exe's icon
 tools\cut-corner-skin.py  cuts a skin for the corner ornaments out of an image AI's picture of the four corners
 tools\export-setup.ps1    packs up Winamp, Exodium and their settings for another PC
 tools\import-setup.ps1    and sets them up there
+tools\update.ps1          puts a release's plugins into a Winamp that has Exodium already
+tools\update.cmd          runs it from a double-click
 tools\exodium_mcp.mjs     what Claude Code runs for its browser tools
 tools\exodium_hook.mjs    Claude Code's hook for them: which agent is calling, and when one is done
 docs\                     design notes for individual features

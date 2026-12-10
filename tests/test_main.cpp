@@ -1,6 +1,6 @@
 #include "test_framework.h"
 
-#include "text_util.h"
+#include <windows.h>
 
 #include <cstdio>
 #include <exception>
@@ -10,6 +10,15 @@ namespace test {
 namespace {
 
 int g_failures = 0;
+
+std::string Utf8(std::wstring_view text) {
+    if (text.empty()) return {};
+    const int length =
+        ::WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string utf8(static_cast<size_t>(length), '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), utf8.data(), length, nullptr, nullptr);
+    return utf8;
+}
 
 } // namespace
 
@@ -24,7 +33,7 @@ void ReportFailure(std::string_view message, const std::source_location& where) 
 }
 
 std::string Describe(std::wstring_view value) {
-    return std::format("\"{}\"", exodium::ToUtf8(value));
+    return std::format("\"{}\"", Utf8(value));
 }
 
 } // namespace test

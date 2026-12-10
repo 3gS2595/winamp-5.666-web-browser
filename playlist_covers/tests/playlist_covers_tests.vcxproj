@@ -50,7 +50,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="playlist_covers_tests.cpp" />
-    <ClCompile Include="test_main.cpp" />
+    <ClCompile Include="..\..\tests\test_main.cpp" />
     <ClCompile Include="..\src\art_scale.cpp" />
     <ClCompile Include="..\src\covers_model.cpp" />
     <ClCompile Include="..\src\layout.cpp" />

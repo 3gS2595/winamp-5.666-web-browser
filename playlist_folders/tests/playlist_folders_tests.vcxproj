@@ -51,7 +51,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="playlist_folders_tests.cpp" />
-    <ClCompile Include="test_main.cpp" />
+    <ClCompile Include="..\..\tests\test_main.cpp" />
     <ClCompile Include="..\src\model.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

@@ -89,11 +89,24 @@ and knows of it. What was found doing that, on 5.666:
 msbuild screen_layouts\screen_layouts.vcxproj /p:Configuration=Release /p:Platform=Win32
 msbuild screen_layouts\tests\screen_layouts_tests.vcxproj /p:Configuration=Release /p:Platform=Win32
 bin\Win32\Release\screen_layouts_tests.exe
+powershell -ExecutionPolicy Bypass -File tools\screen-layouts-test.ps1
 ```
 
 The unit tests cover the screens' names, the file, and bringing a window onto a screen.
 
-The plugin takes commands for a test as `WM_COPYDATA` (`dwData` `'SLT1'`) to its
+The script runs the plugin in a scratch copy of Winamp (copied once to
+`%TEMP%\screen-layouts-test`, its settings afresh each run), on a desktop of its own. The
+real screen can't be changed for a test, so the plugin is told to take it for a smaller one
+(1280x720) and for the real one again: a first start with the playlist editor kept off the
+screen, every kind of window put somewhere and sized, Winamp laying its windows out again,
+an arrangement made on each screen and found again on each, double size with it, the
+equalizer closed while the screen changes, Winamp closed on one screen and started on the
+other, and started again on the same. With `gen_browser.dll` and `WebView2Loader.dll`
+beside the plugin, it then has Exodium in the same Winamp, for a browser window: put
+somewhere, brought onto the smaller screen, back and forth, and maximized while the screen
+changes. It needs one screen of 1600x1000 or more.
+
+The plugin takes the script's commands as `WM_COPYDATA` (`dwData` `'SLT1'`) to its
 message-only window (class `ScreenLayoutsHost`): `look` (what its timer does), `screens`
 with a width and a height (the screen is taken to be that from now on; without them, the
 real one again), `put` with a window's handle and a place, `dump` with a file to write what
@@ -116,7 +129,7 @@ which the project builds in.
 
 ## Not tested
 
-- A screen that really changes. The tests have the plugin take the screen for another size;
+- A screen that really changes. The script has the plugin take the screen for another size;
   Windows changing it, and the scale with it, wasn't tried, as it would have changed the
   screen in use.
 - Sizing the video window (it is sized as the playlist editor is, by the same code; moving

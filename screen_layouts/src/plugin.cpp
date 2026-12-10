@@ -53,7 +53,7 @@ constexpr UINT_PTR kLookTimer = 1;
 constexpr UINT kLookEveryMs = 500;
 // A change is written once nothing more has changed for this many looks: two seconds.
 constexpr int kLooksBeforeSaving = 4;
-constexpr ULONG_PTR kTestCopyData = 0x534C5431; // 'SLT1': a test's commands
+constexpr ULONG_PTR kTestCopyData = 0x534C5431; // 'SLT1': the test script's commands
 
 HWND g_host = nullptr; // the plugin's own window (message-only), for its timer
 std::filesystem::path g_file;
@@ -171,8 +171,8 @@ void Look() {
     if (g_looksSinceChange >= 0 && ++g_looksSinceChange > kLooksBeforeSaving) Save();
 }
 
-// ---- Commands for a test, which can't change the real screen: a verb and what it takes, with
-// tabs between them.
+// ---- The test script's commands (tools\screen-layouts-test.ps1), which can't change the real
+// screen: a verb and what it takes, with tabs between them.
 
 LRESULT TestCommand(std::wstring_view text) {
     const std::vector<std::wstring_view> parts = exodium::SplitColumns(text);

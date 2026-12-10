@@ -11,6 +11,8 @@
   <Project Path="playlist_covers/tests/playlist_covers_tests.vcxproj" Id="b08d7c10-1799-4966-817b-345571b11bfc" />
   <Project Path="playlist_folders/playlist_folders.vcxproj" Id="00cb9c7e-aa0a-4eeb-9021-fdefe7a3082b" />
   <Project Path="playlist_folders/tests/playlist_folders_tests.vcxproj" Id="c9d00f39-3481-4c0c-b754-cd781e0a358f" />
+  <Project Path="screen_layouts/screen_layouts.vcxproj" Id="9a1e2468-c50f-4faf-9a29-0388d39d2e28" />
+  <Project Path="screen_layouts/tests/screen_layouts_tests.vcxproj" Id="5f98e60d-b5c6-4f95-ba37-a0ff636307c5" />
   <Project Path="tests/exodium_tests.vcxproj" Id="3b7d2c4e-5a1f-4e6b-9c8d-2f1a0b9e8d7c" />
   <Project Path="tests/vis_probe/vis_probe.vcxproj" Id="a7c3e5f1-2b4d-4e6a-8c0e-1f3a5b7d9e20" />
 </Solution>

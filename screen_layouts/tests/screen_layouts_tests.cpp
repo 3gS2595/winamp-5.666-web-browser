@@ -87,7 +87,7 @@ TEST_CASE(AWindowsNameIsKeptOnOneLine) {
 
 TEST_CASE(AWindowOnTheScreenStaysWhereItIs) {
     EXPECT_EQ(Text(FitOntoScreen({100, 50, 650, 282}, false, kSmallScreen)), std::wstring(L"100,50 to 650,282"));
-    EXPECT_EQ(Text(FitOntoScreen({0, 0, 1920, 1080}, true, kSmallScreen)), std::wstring(L"0,0 to 1920,1080"));
+    EXPECT_EQ(Text(FitOntoScreen({0, 0, 1920, 1000}, true, kSmallScreen)), std::wstring(L"0,0 to 1920,1000"));
 }
 
 TEST_CASE(AWindowOffTheScreenComesOntoItByTheLeast) {
@@ -109,7 +109,12 @@ TEST_CASE(AScreenThatDoesNotStartAtZeroIsFittedOntoToo) {
 
 TEST_CASE(ASizableWindowTooLargeIsMadeToFit) {
     EXPECT_EQ(Text(FitOntoScreen({700, 300, 2300, 1500}, true, kSmallScreen)), std::wstring(L"320,0 to 1920,1080"));
-    EXPECT_EQ(Text(FitOntoScreen({100, 100, 3100, 1800}, true, kSmallScreen)), std::wstring(L"0,0 to 1920,1080"));
+}
+
+TEST_CASE(ASizableWindowNeverCoversAllOfTheScreen) {
+    // Larger than the screen both ways, and one that was the screen's size to begin with.
+    EXPECT_EQ(Text(FitOntoScreen({100, 100, 3100, 1800}, true, kSmallScreen)), std::wstring(L"0,0 to 1920,1079"));
+    EXPECT_EQ(Text(FitOntoScreen({0, 0, 1920, 1080}, true, kSmallScreen)), std::wstring(L"0,0 to 1920,1079"));
 }
 
 TEST_CASE(AWindowTooLargeThatCannotBeSizedKeepsItsTopLeftOnTheScreen) {

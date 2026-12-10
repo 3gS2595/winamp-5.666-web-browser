@@ -27,7 +27,10 @@ and the one made on the small screen goes the same way the next time.
 - **The first time on a screen**, there is nothing to go back to: each window that hangs off
   the screen is brought onto it by the least that does it, a browser window or another frame
   made smaller if it is larger than the screen, and the rest stay where they are. Arranged
-  once, that is the screen's arrangement from then on.
+  once, that is the screen's arrangement from then on. A frame brought onto a screen this
+  way never covers all of it: it is left a row short at the bottom, as Exodium's maximized
+  windows are, since AltSnap and a taskbar that hides itself take a window that does for a
+  full screen one.
 - **Hidden windows** are put where they belong too, for when they are next shown: the
   equalizer closed while the screen changes opens where it was left on that screen. A
   window that is minimized or maximized at the time is put there once it is neither.

@@ -107,7 +107,12 @@ RECT FitOntoScreen(RECT place, bool sizable, const RECT& screen) {
     }
     const LONG across = ShiftOnto(place.left, place.right, screen.left, screen.right);
     const LONG down = ShiftOnto(place.top, place.bottom, screen.top, screen.bottom);
-    return {place.left + across, place.top + down, place.right + across, place.bottom + down};
+    RECT fitted{place.left + across, place.top + down, place.right + across, place.bottom + down};
+    // Not all of the screen: a window without a caption that covers a whole screen is taken for
+    // a game or a video gone full screen, which AltSnap leaves alone and a taskbar that hides
+    // itself doesn't come up over. Exodium's maximized windows leave a row out too.
+    if (sizable && ::EqualRect(&fitted, &screen)) --fitted.bottom;
+    return fitted;
 }
 
 } // namespace layouts

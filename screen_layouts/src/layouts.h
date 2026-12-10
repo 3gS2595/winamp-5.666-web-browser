@@ -50,7 +50,8 @@ struct Store {
 // Where a window goes that has no place of its own on the screens it finds itself on: onto
 // `screen` (the part of one that windows have, its work area), by the least that brings all
 // of it there. One too large for the screen keeps its top left corner on it, and is made
-// small enough to fit first if it is `sizable`.
+// small enough to fit first if it is `sizable`: a row short of the screen's height, where it
+// would cover all of the screen.
 [[nodiscard]] RECT FitOntoScreen(RECT place, bool sizable, const RECT& screen);
 
 } // namespace layouts

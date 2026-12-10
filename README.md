@@ -526,7 +526,10 @@ Classic Winamp is a 32-bit program, so **Win32 is the build to use**. x64 builds
 for 64-bit hosts.
 
 The C++ runtime is linked in (`/MT`, set in `build\Common.props`), so nothing built here
-needs a Visual C++ redistributable on the PC it runs on.
+needs a Visual C++ redistributable on the PC it runs on. A Release build names its `.pdb`
+by file name only (`/PDBALTPATH`, set there too), so what goes to other PCs doesn't carry
+the folder it was built in; a debugger finds the `.pdb` beside the binary, as in `bin`,
+or on its symbol path.
 
 Everything is built into one tree, wherever the build is started from:
 

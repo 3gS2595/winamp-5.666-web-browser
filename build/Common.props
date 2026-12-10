@@ -49,6 +49,9 @@
       <ControlFlowGuard>Guard</ControlFlowGuard>
     </ClCompile>
     <Link>
+      <!-- A binary names its .pdb for debuggers, by default with the whole path it was built
+           at, the user's folder included. What goes to other PCs names the file only. -->
+      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
       <OptimizeReferences>true</OptimizeReferences>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
     </Link>

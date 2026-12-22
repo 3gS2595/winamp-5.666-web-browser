@@ -11,9 +11,9 @@ constexpr std::wstring_view kPageHead = LR"html(<!doctype html>
 <style>
 body { background: #000; color: #fff; font: 13px "Segoe UI", sans-serif; margin: 0 auto; max-width: 900px; padding: 16px; }
 #bar { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; min-height: 26px; color: #969696; }
-#bar a, .row button { background: #101010; border: 1px solid #3c3c3c; color: #fff; font: inherit; padding: 3px 10px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+#bar a, button { background: #101010; border: 1px solid #3c3c3c; color: #fff; font: inherit; padding: 3px 10px; cursor: pointer; text-decoration: none; white-space: nowrap; }
 #bar a { flex: none; }
-#bar a:hover, .row button:hover { background: #202020; }
+#bar a:hover, button:hover { background: #202020; }
 p { color: #969696; }
 .row { display: flex; align-items: center; gap: 10px; padding: 8px; min-height: 32px; }
 .row:hover { background: #101010; }
@@ -21,6 +21,8 @@ p { color: #969696; }
 .row .letter { background: #202020; font-size: 18px; line-height: 32px; text-align: center; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .about { flex: 1; min-width: 60px; color: #969696; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.asks { display: flex; align-items: center; gap: 10px; padding: 0 8px 12px 50px; }
+.asks span { flex: 1; }
 .off img, .off .letter, .off .name { opacity: .5; }
 input { appearance: none; flex: none; width: 34px; height: 18px; margin: 0; background: #202020; border: 1px solid #3c3c3c; border-radius: 9px; cursor: pointer; }
 input::before { content: ''; display: block; width: 12px; height: 12px; margin: 2px; background: #969696; border-radius: 6px; }
@@ -48,7 +50,7 @@ const say = (what, id) => chrome.webview.postMessage(what + '\n' + id);
 function show(now) {
   extensions = now;
   list.textContent = '';
-  for (const [id, name, version, picture, on, hasSettings] of extensions) {
+  for (const [id, name, version, picture, on, hasSettings, next, asks] of extensions) {
     const row = add(list, 'div', on ? 'row' : 'row off', '');
     if (picture) add(row, 'img', '', '').src = picture;
     else add(row, 'span', 'letter', name.slice(0, 1));
@@ -59,7 +61,7 @@ function show(now) {
       add(row, 'button', '', 'Keep').onclick = () => { removing = ''; show(extensions); };
       continue;
     }
-    add(row, 'span', 'about', version);
+    add(row, 'span', 'about', next && !asks.length ? version + ', and ' + next + ' once Winamp starts again' : version);
     if (on && hasSettings) add(row, 'button', '', 'Settings').onclick = () => say('settings', id);
     add(row, 'button', '', 'Remove').onclick = () => { removing = id; show(extensions); };
     const box = add(row, 'input', '', '');
@@ -67,6 +69,11 @@ function show(now) {
     box.title = on ? 'Turn it off' : 'Turn it on';
     box.ariaLabel = name;
     box.onchange = () => say(box.checked ? 'on' : 'off', id);
+    if (asks.length) {
+      const more = add(list, 'div', 'asks', '');
+      add(more, 'span', '', 'Version ' + next + ' asks to be allowed more: ' + asks.join('. ') + '.');
+      add(more, 'button', '', 'Allow and update').onclick = () => say('allow', id);
+    }
   }
   if (!list.firstChild) {
     add(list, 'p', '', 'No extensions yet. To add one, open its page in the Chrome Web Store and press Add to Chrome.');
@@ -86,7 +93,10 @@ say('up', '');
             rows.append(1, L',').append(JsStringLiteral(*text));
         }
         rows += extension.on ? L",true" : L",false";
-        rows += extension.hasSettings ? L",true],\n" : L",false],\n";
+        rows += extension.hasSettings ? L",true," : L",false,";
+        rows.append(JsStringLiteral(extension.next)).append(L",[");
+        for (const std::wstring& ask : extension.asks) rows.append(JsStringLiteral(ask)).append(1, L',');
+        rows += L"]],\n";
     }
     return rows += L']';
 }

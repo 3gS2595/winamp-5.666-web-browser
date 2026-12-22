@@ -71,6 +71,10 @@ constexpr wchar_t kTabHelperFolder[] = L"exodium_tab_helper";
 // without it: an extension's, whether its first version or one put in place of the last, and
 // the helper's, whenever the plugin writes it anew.
 constexpr wchar_t kGivenMark[] = L"exodium-given.txt";
+// In the folder of a next version that asks to be allowed more than the one in use: once the
+// user has been told, and once they have allowed it, which names the version they did.
+constexpr wchar_t kToldMark[] = L"exodium-told.txt";
+constexpr wchar_t kAllowedMark[] = L"exodium-allowed.txt";
 
 // ---- Exodium's own extension ----
 
@@ -307,9 +311,18 @@ void RemoveFolder(const std::filesystem::path& dir, std::string_view id) {
     std::filesystem::remove_all(FolderOf(dir, id, kStaged), ignored);
 }
 
-// The version of an extension fetched last time takes the place of the one in use, and
-// anything left half done goes. Run before the browser process starts, which would be using
-// the folder.
+// What the next version of an extension asks to be allowed that the one in use isn't, and the
+// user hasn't allowed yet.
+[[nodiscard]] std::vector<std::wstring> NextVersionAsks(const std::filesystem::path& dir, std::string_view id) {
+    const std::filesystem::path staged = FolderOf(dir, id, kStaged);
+    const std::optional<std::string> next = VersionIn(staged);
+    if (!next || ReadSmallFile(staged / kAllowedMark) == *next) return {};
+    return NewlyAsked(ReadSmallFile(FolderOf(dir, id) / L"manifest.json"), ReadSmallFile(staged / L"manifest.json"));
+}
+
+// The version of an extension fetched last time takes the place of the one in use, unless it
+// has yet to be allowed what it asks for, and anything left half done goes. Run before the
+// browser process starts, which would be using the folder.
 void PutStagedVersionInPlace(const std::filesystem::path& dir, std::string_view id) {
     const std::filesystem::path current = FolderOf(dir, id), staged = FolderOf(dir, id, kStaged),
                                 old = FolderOf(dir, id, kOld);
@@ -323,7 +336,7 @@ void PutStagedVersionInPlace(const std::filesystem::path& dir, std::string_view 
         RemoveFolder(dir, id); // it was removed, and some of its files were in use then
         return;
     }
-    if (!VersionIn(staged)) return;
+    if (!VersionIn(staged) || !NextVersionAsks(dir, id).empty()) return;
     error.clear();
     std::filesystem::rename(current, old, error);
     if (error) return; // something has it open; next time
@@ -348,7 +361,7 @@ void PutStagedVersionsInPlace() {
 // ---- fetching, on a thread of its own ----
 
 // The message the thread posts to Winamp's main window once it has fetched what it was asked
-// for, or couldn't.
+// for, or couldn't, and once it has looked for newer versions.
 UINT FetchedMessage() {
     static const UINT message = ::RegisterWindowMessageW(L"Exodium.ExtensionFetched");
     return message;
@@ -522,6 +535,7 @@ DWORD WINAPI FetchThread(void* module) {
             for (const std::string& id : InstalledIds(g_fetcher.dir)) {
                 if (!Stopping() && LookForNewVersion(id) == Look::Failed) wait = kRetryMs;
             }
+            ::PostMessageW(g_fetcher.winamp, FetchedMessage(), 0, 0); // one may be waiting for the user now
         } else {
             break; // Winamp is exiting
         }
@@ -616,6 +630,8 @@ void ListInstalled() {
                              .optionsPage = manifest->optionsPage,
                              .icon = LoadIcon(folder, manifest->icon),
                              .picture = PictureAddress(folder, forPage->icon),
+                             .next = FromUtf8(VersionIn(FolderOf(dir, id, kStaged)).value_or("")),
+                             .asks = NextVersionAsks(dir, id),
                              .handle = known ? known->handle : nullptr});
     }
     std::ranges::sort(installed, {}, [](const InstalledExtension& extension) { return ToLower(extension.name); });
@@ -717,6 +733,18 @@ void GiveToProfile(const std::filesystem::path& folder) {
     }
 }
 
+// Has the user told, once, of each next version that waits to be allowed what it asks for.
+void TellOfWaitingVersions() {
+    for (const InstalledExtension& extension : g_app.extensions.installed) {
+        if (extension.asks.empty()) continue;
+        const std::filesystem::path told = FolderOf(ExtensionsDir(), extension.id, kStaged) / kToldMark;
+        std::error_code ignored;
+        if (std::filesystem::exists(told, ignored) || !PutExtensionsPageBehind()) continue;
+        std::ofstream(told, std::ios::binary | std::ios::trunc);
+        LogLine(extension.name + L" " + extension.next + L" asks to be allowed more, and waits for that.");
+    }
+}
+
 // Goes through what the profile has, by id: each extension installed gets what the profile
 // knows it by, a folder the profile hasn't been given as it is now or has lost is given to it,
 // and one that was removed there goes here as well.
@@ -750,6 +778,7 @@ void SortOutProfile(const std::map<std::string, ComPtr<ICoreWebView2BrowserExten
     if (needed && (!extensions.tabHelper || !GivenToProfile(helperFolder))) GiveToProfile(helperFolder);
     TurnOnOrOff(extensions.tabHelper.Get(), needed);
     ExtensionsChanged();
+    TellOfWaitingVersions();
 }
 
 } // namespace
@@ -838,6 +867,13 @@ void RemoveExtension(const InstalledExtension& extension) {
             return S_OK;
         }).Get());
     if (FAILED(started)) LogFailure(L"Removing an extension", started);
+}
+
+void AllowNextVersion(const InstalledExtension& extension) {
+    // By the version the user was shown: a newer one may have taken its place meanwhile.
+    WriteIfDifferent(FolderOf(ExtensionsDir(), extension.id, kStaged) / kAllowedMark, ToUtf8(extension.next));
+    ListInstalled();
+    ExtensionsChanged();
 }
 
 void StopExtensions() {

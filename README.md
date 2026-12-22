@@ -415,6 +415,12 @@ since an extension's files can't be changed under it while it runs. Nothing is p
 unless the package is signed with the extension's own key, the one its id comes from
 (`extension_package.h`); the store's hash of the package is checked too.
 
+A newer version that asks to be allowed more than the one in use, in what Chrome says as it
+asks about an extension, isn't put in place until it has been allowed that. The extensions
+page says what it is, with a button to allow it, and is put in a tab behind the one in view
+once for each such version; the one in use goes on running until then (`NewlyAsked` in
+`extension_manifest.h`).
+
 A new version's folder is given to the profile again as the browser starts, and marked with
 an `exodium-given.txt` once it has been. Without that, WebView2 reads the new version's
 manifest and pages but goes on running the old version's background script from its cache:
@@ -1104,8 +1110,8 @@ command line, and when Winamp plays the pages' sound and how `in_exodium.dll` cu
 into blocks for the visualizers. And extension packages: which download is the store
 installing one, the store's answer, a CRX3
 package signed by a key the test makes (and changed after signing, or signed by another
-key), inflating, zip archives and the names in them, the manifest's changes, and what is
-read out of it: name, pages and picture. With
+key), inflating, zip archives and the names in them, the manifest's changes, what is
+read out of it (name, pages and picture), and what an update asks to be allowed besides. With
 `EXODIUM_TEST_CRX` naming a copy of Bitwarden's real package, that is checked and unpacked
 too.
 

@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace exodium {
 
@@ -16,6 +17,8 @@ struct ExtensionRow {
     std::wstring picture; // the address of its picture; empty if it has none that can be shown
     bool on = false;
     bool hasSettings = false;
+    std::wstring next;              // the version that goes in when Winamp next starts; empty if none does
+    std::vector<std::wstring> asks; // what that asks to be allowed besides, which it waits for
 };
 
 // What the page sends: one of these, a line end, and the id of the extension it is about.
@@ -24,6 +27,7 @@ inline constexpr std::wstring_view kExtensionsPageOn = L"on";
 inline constexpr std::wstring_view kExtensionsPageOff = L"off";
 inline constexpr std::wstring_view kExtensionsPageSettings = L"settings";
 inline constexpr std::wstring_view kExtensionsPageRemove = L"remove";
+inline constexpr std::wstring_view kExtensionsPageAllow = L"allow"; // its next version, what it asks
 
 // The page, made afresh for every visit. `notice` is said at the top, as after an extension
 // couldn't be added.

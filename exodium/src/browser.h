@@ -534,6 +534,8 @@ struct InstalledExtension {
     std::wstring optionsPage; // its settings
     UniqueIcon icon;          // for its toolbar button; none if its picture couldn't be read
     std::wstring picture;     // for the extensions page: an address with the picture in it, or empty
+    std::wstring next;              // the version fetched to take this one's place when Winamp next starts, if any
+    std::vector<std::wstring> asks; // what that asks to be allowed besides, if the user hasn't allowed it yet
     // As the profile knows it, once it has been given it and looked at.
     ComPtr<ICoreWebView2BrowserExtension> handle;
 };
@@ -1322,6 +1324,8 @@ void AddExtension(std::string_view id);
 void TurnExtension(const InstalledExtension& extension, bool on);
 // Takes an extension out of the profile, with its data, and its files away.
 void RemoveExtension(const InstalledExtension& extension);
+// Lets the version that waits for this go in when Winamp next starts, with all it asks for.
+void AllowNextVersion(const InstalledExtension& extension);
 // A webview of the user's profile is up: the profile is given the extensions it doesn't have
 // yet, once in each browser process.
 void LoadExtensions(ICoreWebView2* webview);
@@ -1353,6 +1357,9 @@ bool OnExtensionsMessage(UINT msg);
 void OnExtensionsPageMessage(BrowserWindow& win, std::wstring_view message);
 // Every tab that shows the page shows what is installed now.
 void RefreshExtensionsPages();
+// Puts the page in a tab of the window the user has in front, behind the one in view: whether
+// there was such a window.
+bool PutExtensionsPageBehind();
 
 // ---- the extensions' buttons and popups (extension_popup.cpp) ----
 

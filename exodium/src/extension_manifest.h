@@ -1,11 +1,12 @@
 // What Exodium shows and opens of an extension, read out of its manifest: its name, its
-// picture, and the pages its toolbar button and its settings are. No window and no files
-// here; extensions.cpp hands it what it read.
+// picture, the pages its toolbar button and its settings are, and what it asks to be allowed.
+// No window and no files here; extensions.cpp hands it what it read.
 #pragma once
 
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace exodium {
 
@@ -24,6 +25,11 @@ struct ExtensionManifest {
 // pictures the extension has, `icon` is the smallest of at least `iconSize` pixels, or else
 // the largest.
 [[nodiscard]] std::optional<ExtensionManifest> ReadExtensionManifest(std::string_view json, int iconSize);
+
+// What the next version of an extension asks to be allowed that the one in use isn't, each as
+// Chrome says it when it asks. What Chrome says nothing of isn't among them, nor what the one
+// in use can do by another of its permissions.
+[[nodiscard]] std::vector<std::wstring> NewlyAsked(std::string_view current, std::string_view next);
 
 // The message a text of a manifest's stands for, if it does: "extName" for "__MSG_extName__".
 [[nodiscard]] std::optional<std::wstring_view> ManifestMessage(std::wstring_view text) noexcept;

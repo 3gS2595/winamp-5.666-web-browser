@@ -13,13 +13,15 @@ TEST_CASE(ExtensionsPageShowsWhatIsInstalled) {
          .version = L"2026.1218.1630",
          .picture = L"data:image/png;base64,AAAA",
          .on = true,
-         .hasSettings = true},
+         .hasSettings = true,
+         .next = L"2027.1",
+         .asks = {L"Manage your downloads", L"Use \"x\""}},
         // An extension names itself, so its name is text and nothing else on the page.
         {.id = "nngceckbapebfimnlniiiahkandclblb", .name = L"</script><b>\"x\"", .version = L"1"},
     };
     const std::wstring rows = L"[[\"ddkjiahejlhfcafbddmgiahcphecmpfh\",\"uBlock Origin Lite\",\"2026.1218.1630\","
-                              L"\"data:image/png;base64,AAAA\",true,true],\n"
-                              L"[\"nngceckbapebfimnlniiiahkandclblb\",\"\\u003c/script>\\u003cb>\\\"x\\\"\",\"1\",\"\",false,false],\n]";
+                              L"\"data:image/png;base64,AAAA\",true,true,\"2027.1\",[\"Manage your downloads\",\"Use \\\"x\\\"\",]],\n"
+                              L"[\"nngceckbapebfimnlniiiahkandclblb\",\"\\u003c/script>\\u003cb>\\\"x\\\"\",\"1\",\"\",false,false,\"\",[]],\n]";
 
     const std::wstring html = BuildExtensionsPageHtml(extensions, L"It wasn't </script> added");
     EXPECT(html.starts_with(L"<!doctype html>"));
@@ -31,7 +33,8 @@ TEST_CASE(ExtensionsPageShowsWhatIsInstalled) {
     EXPECT_EQ(ExtensionsPageUpdate({}), std::wstring(L"show([])"));
 
     // What it sends back is what extensions_ui.cpp listens for.
-    for (const std::wstring_view what : {kExtensionsPageUp, kExtensionsPageSettings, kExtensionsPageRemove}) {
+    for (const std::wstring_view what : {kExtensionsPageUp, kExtensionsPageSettings, kExtensionsPageRemove,
+                                         kExtensionsPageAllow}) {
         EXPECT(html.contains(L"say('" + std::wstring(what) + L"', "));
     }
     EXPECT(html.contains(L"say(box.checked ? '" + std::wstring(kExtensionsPageOn) + L"' : '" +

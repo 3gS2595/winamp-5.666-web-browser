@@ -19,7 +19,9 @@ namespace {
                         .version = extension.version,
                         .picture = extension.picture,
                         .on = IsExtensionOn(extension),
-                        .hasSettings = !extension.optionsPage.empty()});
+                        .hasSettings = !extension.optionsPage.empty(),
+                        .next = extension.next,
+                        .asks = extension.asks});
     }
     return rows;
 }
@@ -46,7 +48,18 @@ void OnExtensionsPageMessage(BrowserWindow& win, std::wstring_view message) {
         if (!extension->optionsPage.empty()) NewTab(win, ExtensionUrl(extension->id, extension->optionsPage));
     } else if (what == kExtensionsPageRemove) {
         RemoveExtension(*extension);
+    } else if (what == kExtensionsPageAllow) {
+        AllowNextVersion(*extension);
     }
+}
+
+// Left unloaded until it is looked at, with what it is for as its title until then.
+bool PutExtensionsPageBehind() {
+    BrowserWindow* const win = FrontUserWindow();
+    if (!win) return false;
+    AddTab(*win, L"An extension's update waits").pendingUrl = kExtensionsUrl;
+    LayoutToolbarAndTabs(*win);
+    return true;
 }
 
 void RefreshExtensionsPages() {

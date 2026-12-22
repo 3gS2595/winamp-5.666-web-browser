@@ -29,8 +29,8 @@ A tabbed web browser that lives inside Winamp. It is a Winamp general purpose pl
   before (see [Picking up where it left off](#picking-up-where-it-left-off))
 - A downloads panel of its own, in place of WebView2's download dialog, that never takes the
   keyboard: the shortcuts keep working while it is open, and Escape closes it
-- Extensions for Chrome, with their buttons on the toolbar and their popups under them, as in
-  Chrome, and kept up to date from the Chrome Web Store. Bitwarden, the password manager, is
+- Extensions for Chrome, added from the Chrome Web Store and kept up to date from there, with
+  their buttons on the toolbar and their popups under them, as in Chrome. Bitwarden, the password manager, is
   there to begin with (see [Extensions](#extensions))
 - Windows that snap (dragged by the title bar to the screen's edges and corners, or with
   Win+arrow keys), maximize, minimize and have their own taskbar buttons. Maximized, a
@@ -376,10 +376,18 @@ before: Playwright, which drives them, has its own way with downloads.
 
 ## Extensions
 
-Extensions for Chrome run in Exodium, in the browser's profile. What is installed is what has
-a folder, named by the extension's id in the Chrome Web Store, in
-`Plugins\exodium_data\extensions`; an extension's data is in the profile, and stays with it
-from one version to the next.
+Extensions for Chrome run in Exodium, in the browser's profile. *Add to Chrome* on an
+extension's page in the [Chrome Web Store](https://chromewebstore.google.com/) installs it:
+the browser asks first, saying what the extension may do, and calls itself Microsoft Edge
+there, which WebView2 is made from. Its button is on the toolbar a few seconds later, and
+pages open by then are reached by it once they are loaded again. *Remove from Chrome* on the
+same page removes it, with its data.
+
+WebView2 would look for the package at an address that doesn't exist, as a download. That is
+caught (`StoreInstallId` in `extension_package.h`), only from the store's own pages, and
+Exodium fetches the package from the store itself. What is installed is what has a folder,
+named by the extension's id in the store, in `Plugins\exodium_data\extensions`; an
+extension's data is in the profile, and stays with it from one version to the next.
 
 WebView2 has no toolbar for extensions, so Exodium has buttons of its own at the toolbar's
 right end, one for each extension that has a popup, in the order of their names, with the
@@ -399,8 +407,9 @@ A new version's folder is given to the profile again as the browser starts, and 
 an `exodium-given.txt` once it has been. Without that, WebView2 reads the new version's
 manifest and pages but goes on running the old version's background script from its cache:
 Bitwarden 2026.10.2's asked for a file 2026.11.0 didn't have, and the vault couldn't be
-unlocked. Giving it again keeps the extension's data. A folder with the mark that the profile
-no longer has was removed there, as the store's own *Remove from Chrome* does, and goes too.
+unlocked. Giving it again keeps the extension's data. An extension that goes from the profile
+while Exodium runs was removed there, as the store's own *Remove from Chrome* does, and its
+folder goes too; one the profile hasn't got to begin with is given to it again.
 
 A popup asks the browser which tab it is over, and a WebView2 page is a tab in a window of its
 own to it, so the answer would be the popup itself. A script of Exodium's in the popup's page
@@ -1087,7 +1096,8 @@ tab's icon, speaker, close button and title go, where Ctrl+N in Winamp's windows
 browser window, what the downloads panel says about a download, where docked DevTools go
 on each side and what is kept of them, `exodium_open.exe`'s
 command line, and when Winamp plays the pages' sound and how `in_exodium.dll` cuts it
-into blocks for the visualizers. And extension packages: the store's answer, a CRX3
+into blocks for the visualizers. And extension packages: which download is the store
+installing one, the store's answer, a CRX3
 package signed by a key the test makes (and changed after signing, or signed by another
 key), inflating, zip archives and the names in them, the manifest's changes, and what is
 read out of it: name, pages and picture. With

@@ -186,6 +186,31 @@ TEST_CASE(AsksTheStoreForTheLatestVersion) {
     EXPECT(StoreUpdateCheckUrl(kBitwardenId, L"157.0&x=y").contains(L"prodversion=157.0&x=id"));
 }
 
+TEST_CASE(KnowsAnInstallTheStoreStarted) {
+    constexpr std::wstring_view page =
+        L"https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh";
+    // As WebView2 159 asks for it.
+    constexpr std::wstring_view download =
+        L"https://permanently-removed.invalid/?response=redirect&os=win&arch=x64&prod=chromiumcrx&prodversion=159.0"
+        L"&acceptformat=crx3&x=id%3Dddkjiahejlhfcafbddmgiahcphecmpfh%26installsource%3Dondemand%26uc";
+    EXPECT(StoreInstallId(page, download) == "ddkjiahejlhfcafbddmgiahcphecmpfh");
+    EXPECT(StoreInstallId(page, L"https://a.example/?x=v%3D1%26id%3Dddkjiahejlhfcafbddmgiahcphecmpfh") ==
+           "ddkjiahejlhfcafbddmgiahcphecmpfh");
+    // Only the store's own pages can ask, whatever another's address looks like.
+    EXPECT(!StoreInstallId(L"https://example.com/", download));
+    EXPECT(!StoreInstallId(L"https://chromewebstore.google.com.example.com/detail/x", download));
+    EXPECT(!StoreInstallId(L"http://chromewebstore.google.com/detail/x", download));
+    EXPECT(!StoreInstallId(L"", download));
+    // And only for an extension.
+    EXPECT(!StoreInstallId(page, L"https://example.com/file.zip"));
+    EXPECT(!StoreInstallId(page, L"https://example.com/?id=ddkjiahejlhfcafbddmgiahcphecmpfh"));
+    EXPECT(!StoreInstallId(page, L"https://example.com/?x=id%3D..%5C..%5Cwindows"));
+    EXPECT(!StoreInstallId(page, L"https://example.com/?x=id%3Dddkjiahejlhfcafbddmgiahcphecmpf"));
+    EXPECT(!StoreInstallId(page, L"https://example.com/?x=id"));
+    EXPECT(!StoreInstallId(page, L"https://example.com/?x"));
+    EXPECT(!StoreInstallId(page, L"https://example.com/?"));
+}
+
 TEST_CASE(ReadsTheStoresAnswer) {
     // As the store answered on 2026-11-07, its address shortened.
     constexpr std::string_view answer =

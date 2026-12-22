@@ -11,6 +11,8 @@
 // which drives them over the debugging port, has its own way with downloads.
 #include "browser.h"
 
+#include "extension_package.h"
+
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wrl/event.h>
@@ -229,6 +231,16 @@ void OnDownloadStarting(int tabId, ICoreWebView2* sender, ICoreWebView2DownloadS
     if (!args || (at && at.tab().forClaude)) return;
     ComPtr<ICoreWebView2DownloadOperation> operation;
     if (FAILED(args->get_DownloadOperation(&operation)) || !operation) return;
+    if (const auto extension = StoreInstallId(
+            ComString(sender, &ICoreWebView2::get_Source).value_or(std::wstring()),
+            ComString(operation.Get(), &ICoreWebView2DownloadOperation::get_Uri).value_or(std::wstring()))) {
+        // Exodium fetches it itself: there is nothing where WebView2 looks for it.
+        args->put_Cancel(TRUE);
+        args->put_Handled(TRUE);
+        // A private window has no extensions, and leaves nothing behind.
+        if (at && !at.tab().isPrivate) AddExtension(*extension);
+        return;
+    }
 
     Download added;
     added.id = g_app.nextDownloadId++;

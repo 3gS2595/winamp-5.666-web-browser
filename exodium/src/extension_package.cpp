@@ -1,6 +1,7 @@
 #include "extension_package.h"
 
 #include "text_util.h"
+#include "url_util.h"
 
 #include <windows.h>
 
@@ -681,6 +682,31 @@ std::wstring StoreUpdateCheckUrl(std::string_view id, std::wstring_view browserV
     // Version 0.0.0 asks for the latest whatever is installed: the answer always offers it.
     return L"https://clients2.google.com/service/update2/crx?response=updatecheck&acceptformat=crx3&prodversion=" +
            version + L"&x=id%3D" + FromUtf8(IsExtensionId(id) ? id : std::string_view()) + L"%26v%3D0.0.0%26uc";
+}
+
+bool IsStorePage(std::wstring_view url) noexcept {
+    return url.starts_with(L"https://chromewebstore.google.com/");
+}
+
+std::optional<std::string> StoreInstallId(std::wstring_view page, std::wstring_view download) {
+    const std::size_t query = download.find(L'?');
+    if (!IsStorePage(page) || query == std::wstring_view::npos) return std::nullopt;
+    // The value of a parameter in a query or in what one holds, as it stands there.
+    const auto valueOf = [](std::wstring_view parameters, std::wstring_view name) -> std::optional<std::wstring_view> {
+        while (!parameters.empty()) {
+            const std::wstring_view one = parameters.substr(0, parameters.find(L'&'));
+            if (one.starts_with(name) && one.substr(name.size()).starts_with(L'=')) return one.substr(name.size() + 1);
+            parameters.remove_prefix(std::min(parameters.size(), one.size() + 1));
+        }
+        return std::nullopt;
+    };
+    // As the update service takes it: "x=id%3D<id>%26installsource%3Dondemand%26uc".
+    const auto asked = valueOf(download.substr(query + 1), L"x");
+    if (!asked) return std::nullopt;
+    const std::wstring about = PercentDecode(*asked);
+    const auto id = valueOf(about, L"id");
+    if (!id || !IsExtensionId(ToUtf8(*id))) return std::nullopt;
+    return ToUtf8(*id);
 }
 
 std::optional<StoreRelease> ParseStoreUpdateCheck(std::string_view xml, std::string_view id) {

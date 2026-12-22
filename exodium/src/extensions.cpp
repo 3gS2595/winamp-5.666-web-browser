@@ -18,9 +18,11 @@
 // manifest but goes on running the background script of the version it was given, from its
 // cache. Bitwarden 2026.10.2's script asked for files 2026.11.0 no longer had, and failed
 // at everything until the folder was given to the profile again, which keeps its data. So
-// each folder is given once more when it is new, and marked when it has been. One that is
-// marked but that the profile hasn't got was removed there, with the store's own "Remove
-// from Chrome", and its folder goes too.
+// each folder is given once more when it is new, and marked when it has been.
+//
+// One that goes from the profile while Exodium runs was removed there, with the store's own
+// "Remove from Chrome", and its folder goes too. One the profile hasn't got to begin with is
+// given to it again: the profile may be a new one, or WebView2 may have failed to load it.
 //
 // The store's packages are signed, and nothing is unpacked unless the signature made with
 // the extension's own key checks out (extension_package.h).
@@ -524,17 +526,6 @@ void StartFetching() {
     if (!g_fetcher.thread) ::FreeLibrary(module);
 }
 
-// Has an extension fetched from the store and installed, in the background.
-void FetchExtension(std::string_view id) {
-    StartFetching();
-    if (!g_fetcher.thread) return;
-    {
-        const std::scoped_lock lock(g_fetcher.mutex);
-        g_fetcher.wanted.emplace_back(id);
-    }
-    ::SetEvent(g_fetcher.asked);
-}
-
 // ---- what is installed ----
 
 // An extension's name, out of its texts in the user's language, or else in its own first one.
@@ -637,6 +628,8 @@ void TurnOnOrOff(ICoreWebView2BrowserExtension* extension, bool on) {
 
 std::set<std::filesystem::path> g_giving; // the folders the profile is being given
 int g_given = 0;                          // goes up as each has been
+// The ids of the extensions this browser process's profile didn't have, and was given again.
+std::set<std::string> g_missed;
 
 // Gives the profile the extension in a folder.
 void GiveToProfile(const std::filesystem::path& folder) {
@@ -666,8 +659,8 @@ void GiveToProfile(const std::filesystem::path& folder) {
 }
 
 // Goes through what the profile has, by id: each extension installed gets what the profile
-// knows it by, a folder the profile hasn't been given as it is now is given to it, and one
-// that was removed there goes here as well.
+// knows it by, a folder the profile hasn't been given as it is now or has lost is given to it,
+// and one that was removed there goes here as well.
 void SortOutProfile(const std::map<std::string, ComPtr<ICoreWebView2BrowserExtension>>& there) {
     const std::filesystem::path dir = ExtensionsDir();
     Extensions& extensions = g_app.extensions;
@@ -678,10 +671,12 @@ void SortOutProfile(const std::map<std::string, ComPtr<ICoreWebView2BrowserExten
     bool removed = false;
     for (InstalledExtension& extension : extensions.installed) {
         const std::filesystem::path folder = FolderOf(dir, extension.id);
+        const bool wasThere = extension.handle != nullptr;
         extension.handle = handleOf(extension.id);
-        if (!GivenToProfile(folder)) {
+        const bool missed = !extension.handle && !wasThere && g_missed.insert(extension.id).second;
+        if (missed || !GivenToProfile(folder)) {
             GiveToProfile(folder);
-        } else if (!extension.handle) {
+        } else if (!extension.handle && wasThere) {
             LogLine(L"The extension " + extension.name + L" was removed in the browser.");
             RemoveFolder(dir, extension.id);
             removed = true;
@@ -741,7 +736,23 @@ void StartExtensions() {
     for (const std::string& id : InstalledIds(ExtensionsDir())) PutWindowsFixIn(FolderOf(ExtensionsDir(), id));
     ListInstalled();
     if (!g_app.extensions.installed.empty()) StartFetching();
-    if (g_app.settings.bitwarden && !FindExtension(kBitwardenId)) FetchExtension(kBitwardenId);
+    if (g_app.settings.bitwarden && !FindExtension(kBitwardenId)) AddExtension(kBitwardenId);
+}
+
+void AddExtension(std::string_view id) {
+    if (FindExtension(id)) {
+        // Removed on the store's page a moment ago, and its files are here still.
+        TakeGivenMarkFrom(FolderOf(ExtensionsDir(), id));
+        LookAtExtensions();
+        return;
+    }
+    StartFetching();
+    if (!g_fetcher.thread) return;
+    {
+        const std::scoped_lock lock(g_fetcher.mutex);
+        g_fetcher.wanted.emplace_back(id);
+    }
+    ::SetEvent(g_fetcher.asked);
 }
 
 void StopExtensions() {
@@ -795,6 +806,7 @@ void LookAtExtensions() {
 void ForgetExtensions() {
     CloseExtensionPopup();
     g_giving.clear();
+    g_missed.clear();
     g_app.extensions.profile.Reset();
     g_app.extensions.tabHelper.Reset();
     for (InstalledExtension& extension : g_app.extensions.installed) extension.handle.Reset();
@@ -807,7 +819,7 @@ void FollowExtensionSettings() {
     if (std::exchange(followed, g_app.settings.bitwarden) == g_app.settings.bitwarden) return;
     // Not before StartExtensions, which does what the settings read first ask for.
     if (!g_app.extensions.profile) return;
-    if (g_app.settings.bitwarden && !FindExtension(kBitwardenId)) FetchExtension(kBitwardenId);
+    if (g_app.settings.bitwarden && !FindExtension(kBitwardenId)) AddExtension(kBitwardenId);
     LookAtExtensions();
 }
 

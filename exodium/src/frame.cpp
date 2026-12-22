@@ -4,6 +4,7 @@
 #include "browser.h"
 
 #include "embed_frame.h"
+#include "extension_package.h"
 
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -221,6 +222,12 @@ LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UI
     BrowserWindow& win = *reinterpret_cast<BrowserWindow*>(data);
     switch (msg) {
     case WM_ACTIVATE:
+        // The browser's own dialog may have closed, in which an extension is removed on the
+        // store's page: it says nothing of that.
+        if (const Tab* const tab = ActiveTab(win); LOWORD(wParam) != WA_INACTIVE && tab && IsStorePage(TabUrl(*tab))) {
+            LookAtExtensions();
+        }
+        [[fallthrough]];
     case WM_ACTIVATEAPP:
     case WM_WINDOWPOSCHANGING:
         AllowOutsideMoves(hwnd);

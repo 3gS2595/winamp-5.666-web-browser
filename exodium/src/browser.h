@@ -1312,6 +1312,8 @@ LRESULT CALLBACK DevToolsSplitterProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 void StartExtensions();
 // Stops looking, as Winamp exits.
 void StopExtensions();
+// Installs an extension from the Chrome Web Store, in the background.
+void AddExtension(std::string_view id);
 // A webview of the user's profile is up: the profile is given the extensions it doesn't have
 // yet, once in each browser process.
 void LoadExtensions(ICoreWebView2* webview);

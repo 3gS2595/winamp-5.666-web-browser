@@ -61,6 +61,13 @@ struct StoreRelease {
     std::string codebase;  // where its package is
     std::string sha256Hex; // and the SHA-256 of that, if the answer gave it
 };
+// Whether an address is a page of the Chrome Web Store's.
+[[nodiscard]] bool IsStorePage(std::wstring_view url) noexcept;
+// The id of the extension a page of the store's is having the browser install, by the download
+// that starts with. Once the user has said yes in the browser's own dialog, WebView2 asks an
+// address that doesn't exist for the package, with the id in the query. Nothing for any other
+// download, or one that another site's page started.
+[[nodiscard]] std::optional<std::string> StoreInstallId(std::wstring_view page, std::wstring_view download);
 // What the update service answered for the extension, if it offered a package.
 [[nodiscard]] std::optional<StoreRelease> ParseStoreUpdateCheck(std::string_view xml, std::string_view id);
 // Dotted versions compared number by number, a missing number counting as 0: -1, 0 or 1.

@@ -704,6 +704,23 @@ std::set<std::string> g_missed;
 std::map<std::filesystem::path, int> g_diedOf;
 constexpr int kMostDeaths = 2;
 
+// The first pages of each browser process load once the profile has its extensions, as in
+// Chrome, and wait here until then. A page loaded sooner would go without them, and the
+// profile being given one can cut it off, leaving its tab blank for good: uBlock Origin Lite
+// did that to home pages still waiting for their site's first answer (measured 2026-12-21).
+std::vector<std::function<void(HRESULT)>> g_waiting;
+bool g_ready = false; // nothing waits any more, in this browser process
+
+void LetPagesLoad(HRESULT result) {
+    for (const auto& waiting : std::exchange(g_waiting, {})) waiting(result);
+}
+
+void LetPagesLoadOnceGiven() {
+    if (!g_giving.empty()) return;
+    g_ready = true;
+    LetPagesLoad(S_OK);
+}
+
 // Gives the profile the extension in a folder.
 void GiveToProfile(const std::filesystem::path& folder) {
     ICoreWebView2Profile7* const profile = g_app.extensions.profile.Get();
@@ -717,6 +734,7 @@ void GiveToProfile(const std::filesystem::path& folder) {
                                     LogFailure(L"Adding the extension in " + folder.filename().native(),
                                                FAILED(result) ? result : E_FAIL);
                                     OnNotTaken(ToUtf8(folder.filename().native()));
+                                    LetPagesLoadOnceGiven();
                                     return S_OK;
                                 }
                                 g_adding.erase(ToUtf8(folder.filename().native()));
@@ -779,6 +797,7 @@ void SortOutProfile(const std::map<std::string, ComPtr<ICoreWebView2BrowserExten
     TurnOnOrOff(extensions.tabHelper.Get(), needed);
     ExtensionsChanged();
     TellOfWaitingVersions();
+    LetPagesLoadOnceGiven();
 }
 
 } // namespace
@@ -878,6 +897,7 @@ void AllowNextVersion(const InstalledExtension& extension) {
 
 void StopExtensions() {
     CloseExtensionPopup();
+    LetPagesLoad(E_ABORT);
     if (g_fetcher.thread) {
         {
             const std::scoped_lock lock(g_fetcher.mutex);
@@ -893,35 +913,50 @@ void StopExtensions() {
     FollowBitwarden(); // which has nothing to keep the browser process up for any more
 }
 
-void LoadExtensions(ICoreWebView2* webview) {
-    if (g_app.extensions.profile || g_app.shutDown) return; // looked at already, in this browser process
-    g_app.extensions.profile = ProfileOf(webview);
-    LookAtExtensions();
+void LoadExtensions(ICoreWebView2* webview, std::function<void(HRESULT)> then) {
+    const bool first = !g_app.extensions.profile && !g_app.shutDown; // in this browser process
+    if (first) g_app.extensions.profile = ProfileOf(webview);
+    if (g_ready || !g_app.extensions.profile) {
+        then(S_OK);
+        return;
+    }
+    g_waiting.push_back(std::move(then));
+    if (first) LookAtExtensions();
 }
 
 void LookAtExtensions() {
     ICoreWebView2Profile7* const profile = g_app.extensions.profile.Get();
     if (!profile || g_app.shutDown) return;
-    profile->GetBrowserExtensions(Callback<ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler>(
-                                      [given = g_given](HRESULT result, ICoreWebView2BrowserExtensionList* list) -> HRESULT {
-                                          if (FAILED(result) || !list || !g_app.extensions.profile) return S_OK;
-                                          if (given != g_given) { // one was given meanwhile, and may not be in this list
-                                              LookAtExtensions();
-                                              return S_OK;
-                                          }
-                                          std::map<std::string, ComPtr<ICoreWebView2BrowserExtension>> there;
-                                          UINT count = 0;
-                                          list->get_Count(&count);
-                                          for (UINT i = 0; i < count; ++i) {
-                                              ComPtr<ICoreWebView2BrowserExtension> extension;
-                                              if (FAILED(list->GetValueAtIndex(i, &extension)) || !extension) continue;
-                                              const auto id = ComString(extension.Get(), &ICoreWebView2BrowserExtension::get_Id);
-                                              if (id) there.emplace(ToUtf8(*id), extension);
-                                          }
-                                          SortOutProfile(there);
-                                          return S_OK;
-                                      })
-                                      .Get());
+    const HRESULT asked = profile->GetBrowserExtensions(
+        Callback<ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler>(
+            [given = g_given](HRESULT result, ICoreWebView2BrowserExtensionList* list) -> HRESULT {
+                if (!g_app.extensions.profile) return S_OK; // its process has died
+                if (FAILED(result) || !list) {
+                    LogFailure(L"Asking what extensions there are", FAILED(result) ? result : E_FAIL);
+                    LetPagesLoadOnceGiven();
+                    return S_OK;
+                }
+                if (given != g_given) { // one was given meanwhile, and may not be in this list
+                    LookAtExtensions();
+                    return S_OK;
+                }
+                std::map<std::string, ComPtr<ICoreWebView2BrowserExtension>> there;
+                UINT count = 0;
+                list->get_Count(&count);
+                for (UINT i = 0; i < count; ++i) {
+                    ComPtr<ICoreWebView2BrowserExtension> extension;
+                    if (FAILED(list->GetValueAtIndex(i, &extension)) || !extension) continue;
+                    const auto id = ComString(extension.Get(), &ICoreWebView2BrowserExtension::get_Id);
+                    if (id) there.emplace(ToUtf8(*id), extension);
+                }
+                SortOutProfile(there);
+                return S_OK;
+            })
+            .Get());
+    if (FAILED(asked)) {
+        LogFailure(L"Asking what extensions there are", asked);
+        LetPagesLoadOnceGiven();
+    }
 }
 
 void ForgetExtensions() {
@@ -932,6 +967,8 @@ void ForgetExtensions() {
     g_app.extensions.tabHelper.Reset();
     for (InstalledExtension& extension : g_app.extensions.installed) extension.handle.Reset();
     ExtensionsChanged(); // the webview that kept the process up went with it, too
+    g_ready = false;
+    LetPagesLoad(E_ABORT);
     for (const std::filesystem::path& folder : givenLast) {
         if (++g_diedOf[folder] < kMostDeaths) continue;
         LogLine(L"The browser process died twice of being given the extension in " + folder.filename().native() + L".");

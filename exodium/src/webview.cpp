@@ -135,6 +135,7 @@ void OnTabControllerCreated(int tabId, HWND createdIn, HRESULT result, ICoreWebV
     if (at) at.tab().creating = false;
     if (FAILED(result) || !controller) {
         LogFailure(L"Creating a WebView2 controller", FAILED(result) ? result : E_FAIL);
+        if (controller) controller->Close();
         return;
     }
     if (!at) { // the tab was closed while this was pending
@@ -146,8 +147,6 @@ void OnTabControllerCreated(int tabId, HWND createdIn, HRESULT result, ICoreWebV
     Tab& tab = at.tab();
     AdoptController(win, tab, controller, createdIn);
     PreferDarkColorScheme(tab.webview.Get());
-    // The extensions are the user's profile's: not Claude's, and not a private window's.
-    if (!tab.forClaude && !tab.isPrivate) LoadExtensions(tab.webview.Get());
     // A tab muted before it had this webview, as one that was asleep, is muted still.
     if (tab.muted) SetTabMuted(tab, true);
     WireTabEvents(tabId);
@@ -168,6 +167,27 @@ void OnTabControllerCreated(int tabId, HWND createdIn, HRESULT result, ICoreWebV
         // A tab opened to type an address into keeps the keyboard there.
         if (::GetFocus() != win.urlEdit) MoveFocusToWebView(tab);
     }
+}
+
+// The extensions are the user's profile's: not Claude's, and not a private window's. A tab in
+// it is given its new webview, and with that its first page, once the profile has them. Until
+// then the tab is one whose webview is still being made, and it is listened to only for the
+// browser process dying, as it may of an extension.
+void GiveTabControllerWithExtensions(int tabId, HWND createdIn, ICoreWebView2Controller* controller) {
+    ComPtr<ICoreWebView2> webview;
+    const TabLocation at = FindTab(tabId);
+    if (!controller || FAILED(controller->get_CoreWebView2(&webview)) || !at) {
+        OnTabControllerCreated(tabId, createdIn, controller ? S_OK : E_FAIL, controller);
+        return;
+    }
+    WireProcessFailed(tabId, webview.Get());
+    if (at.tab().forClaude || at.tab().isPrivate) {
+        OnTabControllerCreated(tabId, createdIn, S_OK, controller);
+        return;
+    }
+    LoadExtensions(webview.Get(), [tabId, createdIn, held = ComPtr<ICoreWebView2Controller>(controller)](HRESULT result) {
+        OnTabControllerCreated(tabId, createdIn, result, held.Get());
+    });
 }
 
 // A page that sizes or places the window it opens, or leaves the browser's bars off
@@ -353,7 +373,8 @@ void CreateWebViewForTab(BrowserWindow& owner, int tabId) {
             parent, ProfileOf(tab),
             Callback<ControllerCompletedHandler>([tabId, parent](HRESULT result,
                                                                  ICoreWebView2Controller* controller) -> HRESULT {
-                OnTabControllerCreated(tabId, parent, result, controller);
+                if (FAILED(result)) OnTabControllerCreated(tabId, parent, result, nullptr);
+                else GiveTabControllerWithExtensions(tabId, parent, controller);
                 return S_OK;
             }).Get());
         if (FAILED(started)) OnTabControllerCreated(tabId, parent, started, nullptr);
@@ -434,6 +455,7 @@ void OpenRequestedWindow(BrowserWindow& opener, int sourceTabId, ICoreWebView2Ne
             BrowserWindow& owner = *at.window;
             Tab& tab = at.tab();
             AdoptController(owner, tab, controller, parent);
+            WireProcessFailed(tabId, tab.webview.Get());
             WireTabEvents(tabId);
             // Must not be navigated before this call — WebView2 auto-navigates it to
             // the requested uri once assigned.

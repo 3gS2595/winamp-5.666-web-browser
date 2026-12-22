@@ -421,6 +421,10 @@ page says what it is, with a button to allow it, and is put in a tab behind the 
 once for each such version; the one in use goes on running until then (`NewlyAsked` in
 `extension_manifest.h`).
 
+The first pages load once the profile has its extensions, as in Chrome (`LoadExtensions`).
+The profile being given one while a page loads can cut the page off and leave its tab blank,
+as uBlock Origin Lite did to pages still waiting for their site's first answer.
+
 A new version's folder is given to the profile again as the browser starts, and marked with
 an `exodium-given.txt` once it has been. Without that, WebView2 reads the new version's
 manifest and pages but goes on running the old version's background script from its cache:

@@ -1094,6 +1094,8 @@ void AskTargetId(ICoreWebView2* webview, std::function<void(std::optional<std::w
 void CreateWebViewForTab(BrowserWindow& owner, int tabId);
 // Hooks a tab's freshly made webview up to the browser.
 void WireTabEvents(int tabId);
+// Hears of a process of a tab's webview ending, from before the tab is given the webview.
+void WireProcessFailed(int tabId, ICoreWebView2* webview);
 // The page in the tab sourceTabId of win opened another: it gets a webview to load into,
 // in a new tab, or in a window of its own if that is what the page asked for.
 void OpenRequestedWindow(BrowserWindow& win, int sourceTabId, ICoreWebView2NewWindowRequestedEventArgs* args);
@@ -1327,8 +1329,9 @@ void RemoveExtension(const InstalledExtension& extension);
 // Lets the version that waits for this go in when Winamp next starts, with all it asks for.
 void AllowNextVersion(const InstalledExtension& extension);
 // A webview of the user's profile is up: the profile is given the extensions it doesn't have
-// yet, once in each browser process.
-void LoadExtensions(ICoreWebView2* webview);
+// yet, once in each browser process, and `then` is called once it has them, or with a failure
+// if the process or Winamp ends first.
+void LoadExtensions(ICoreWebView2* webview, std::function<void(HRESULT)> then);
 // Looks at what the profile has now: an extension can be removed on the Chrome Web Store's
 // own page, which says nothing of it to Exodium.
 void LookAtExtensions();

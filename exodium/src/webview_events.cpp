@@ -350,6 +350,16 @@ void OnFullscreenChanged(int tabId, ICoreWebView2* sender) {
 
 } // namespace
 
+void WireProcessFailed(int tabId, ICoreWebView2* webview) {
+    webview->add_ProcessFailed(
+        Callback<ICoreWebView2ProcessFailedEventHandler>([tabId](ICoreWebView2*,
+                                                                 ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+            OnProcessFailed(tabId, args);
+            return S_OK;
+        }).Get(),
+        nullptr);
+}
+
 void WireTabEvents(int tabId) {
     const TabLocation at = FindTab(tabId);
     if (!at || !at.tab().webview || !at.tab().controller) return;
@@ -432,14 +442,6 @@ void WireTabEvents(int tabId) {
                                                                       ICoreWebView2WebMessageReceivedEventArgs* args)
                                                                   -> HRESULT {
             OnWebMessage(tabId, sender, args);
-            return S_OK;
-        }).Get(),
-        nullptr);
-
-    webview->add_ProcessFailed(
-        Callback<ICoreWebView2ProcessFailedEventHandler>([tabId](ICoreWebView2*,
-                                                                 ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
-            OnProcessFailed(tabId, args);
             return S_OK;
         }).Get(),
         nullptr);

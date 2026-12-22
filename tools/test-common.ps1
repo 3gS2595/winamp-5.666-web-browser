@@ -156,6 +156,11 @@ function WaitFor([scriptblock]$cond, [int]$seconds = 30) {
     return [bool](& $cond)
 }
 function LParam([int]$x, [int]$y) { [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF)) }
+function PlaceOf($frame) { $r = New-Object W+RECT; [void][W]::GetWindowRect($frame, [ref]$r); $r }
+function PostClick($hwnd, [int]$x, [int]$y) {
+    [void][W]::PostMessage($hwnd, 0x0201, [IntPtr]1, (LParam $x $y))  # WM_LBUTTONDOWN
+    [void][W]::PostMessage($hwnd, 0x0202, [IntPtr]0, (LParam $x $y))  # WM_LBUTTONUP
+}
 # A picture of a window, in the scratch folder's "shots".
 function Shot($window, [string]$name) {
     $shots = Join-Path $ScratchDir "shots"
@@ -295,6 +300,7 @@ function Control($client, [int]$id) {
     foreach ($c in [W]::Children($client)) { if ([W]::GetParent($c) -eq $client -and [W]::GetDlgCtrlID($c) -eq $id) { return $c } }
     return [IntPtr]::Zero
 }
+function UrlOf($client) { [W]::Text((Control $client 1003)) }
 $TabBase = 0x8000 + 43
 function TabButtons($client) {
     @([W]::Children($client) | Where-Object { [W]::GetParent($_) -eq $client -and [W]::GetDlgCtrlID($_) -ge $TabBase -and [W]::GetDlgCtrlID($_) -lt ($TabBase + 4096) } | Sort-Object { [W]::GetDlgCtrlID($_) })
@@ -346,6 +352,28 @@ function WithKeys($window, [int[]]$keys, [scriptblock]$action) {
 function PressKeys($client, [int[]]$mods, [int]$vk) {
     WithKeys $client $mods { [void][W]::SendMessageP($client, 0x0100, [IntPtr]$vk, [IntPtr]::Zero) }  # WM_KEYDOWN
 }
+# Starts exodium_open.exe, as Windows does for a link, for the scratch Winamp's class.
+function StartOpen([string]$link) {
+    $quoted = if ($link) { " `"$link`"" } else { "" }
+    $open = Start-Process "$wa\Plugins\exodium_open.exe" -ArgumentList "--class=$Instance$quoted" -PassThru
+    [void]$open.Handle  # the exit code can't be read later without it
+    $open
+}
+function OpenedOk($open) {
+    $open.WaitForExit(40000) -and $open.ExitCode -eq 0
+}
+# The windows the webview's processes have on show of their own, as WebView2's own download dialog is.
+function WebViewPopups($procId) {
+    $all = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'")
+    $ids = @{}
+    $ids[[int]$procId] = $true
+    do {
+        $grew = $false
+        foreach ($p in $all) { if ($ids.ContainsKey([int]$p.ParentProcessId) -and -not $ids.ContainsKey([int]$p.ProcessId)) { $ids[[int]$p.ProcessId] = $true; $grew = $true } }
+    } while ($grew)
+    $ids.Remove([int]$procId)
+    @($ids.Keys | ForEach-Object { [W]::TopLevel([uint32]$_) } | Where-Object { [W]::IsWindowVisible($_) })
+}
 
 # ---- what the debugging port says ----
 
@@ -353,8 +381,10 @@ $debug = "http://127.0.0.1:$DebugPort"
 function PortOpen {
     [bool](Get-NetTCPConnection -LocalPort $DebugPort -State Listen -ErrorAction SilentlyContinue)
 }
+# What it has: pages, extensions' popups and service workers, and the pages alone.
 # In brackets, or Windows PowerShell hands the whole list down the pipe as one item.
-function Pages { @((Invoke-RestMethod "$debug/json/list" -TimeoutSec 5) | Where-Object { $_.type -eq "page" }) }
+function Targets { @((Invoke-RestMethod "$debug/json/list" -TimeoutSec 5) | ForEach-Object { $_ }) }
+function Pages { @(Targets | Where-Object { $_.type -eq "page" }) }
 # One question over the DevTools protocol, on the socket the port gives for the browser or for
 # one of its pages, and its answer's result: nothing if none comes. Sent with no Origin, which
 # is how the port takes tools' connections.
@@ -386,4 +416,9 @@ function Cdp([string]$socketUrl, [string]$method, $params = @{}) {
 # One to the browser itself.
 function CdpBrowser([string]$method) {
     Cdp (Invoke-RestMethod "$debug/json/version" -TimeoutSec 5).webSocketDebuggerUrl $method
+}
+# What a script comes to in a page the port knows by this id: its value, or $null.
+function Evaluate([string]$targetId, [string]$script) {
+    $result = Cdp "ws://127.0.0.1:$DebugPort/devtools/page/$targetId" "Runtime.evaluate" @{ expression = $script; awaitPromise = $true; returnByValue = $true }
+    if ($result -and $result.result) { $result.result.value } else { $null }
 }

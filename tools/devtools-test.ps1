@@ -142,11 +142,6 @@ function DevToolsPages { @(Pages | Where-Object { $_.url -like "$debug/devtools/
 # Counted here: one object on its own has no Count in Windows PowerShell.
 function DevToolsCount { @(DevToolsPages).Count }
 function PageWithUrl([string]$url) { @(Pages | Where-Object { $_.url -eq $url })[0] }
-# What a script comes to in a page the port knows by this id: its value, or $null.
-function Evaluate([string]$targetId, [string]$script) {
-    $result = Cdp "ws://127.0.0.1:$DebugPort/devtools/page/$targetId" "Runtime.evaluate" @{ expression = $script; awaitPromise = $true; returnByValue = $true }
-    if ($result -and $result.result) { $result.result.value } else { $null }
-}
 # Scripts for the DevTools' own page, which has its modules to be imported again.
 $inDevTools = "const at = name => new URL(name, location.href).href; const SDK = await import(at('core/sdk/sdk.js')); const UI = await import(at('ui/legacy/legacy.js'));"
 function AskDevTools([string]$targetId, [string]$body) { Evaluate $targetId "(async () => { $inDevTools $body })()" }

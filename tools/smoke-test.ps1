@@ -242,16 +242,6 @@ function ClickOrnament($ornament, [int]$button) {
     [void][W]::PostMessage($ornament, 0x0201, [IntPtr]1, $at)  # WM_LBUTTONDOWN
     [void][W]::PostMessage($ornament, 0x0202, [IntPtr]0, $at)  # WM_LBUTTONUP
 }
-# Starts exodium_open.exe, as Windows does for a link, for the scratch Winamp's class.
-function StartOpen([string]$link) {
-    $quoted = if ($link) { " `"$link`"" } else { "" }
-    $open = Start-Process "$wa\Plugins\exodium_open.exe" -ArgumentList "--class=$Instance$quoted" -PassThru
-    [void]$open.Handle  # the exit code can't be read later without it
-    $open
-}
-function OpenedOk($open) {
-    $open.WaitForExit(40000) -and $open.ExitCode -eq 0
-}
 # A shortcut as the shell reads it: TargetPath, Arguments and the rest.
 function ShortcutAt([string]$path) {
     (New-Object -ComObject WScript.Shell).CreateShortcut($path)
@@ -294,10 +284,6 @@ function ExodiumIni {
         elseif ($inSection -and $line -match '^([^=]+)=(.*)$') { $values[$Matches[1]] = $Matches[2] }
     }
     $values
-}
-function PostClick($hwnd, [int]$x, [int]$y) {
-    [void][W]::PostMessage($hwnd, 0x0201, [IntPtr]1, (LParam $x $y))  # WM_LBUTTONDOWN
-    [void][W]::PostMessage($hwnd, 0x0202, [IntPtr]0, (LParam $x $y))  # WM_LBUTTONUP
 }
 # A WAV of silence, so that whatever the test has Winamp play can't be heard.
 function SilentWav([string]$path, [double]$seconds, [int]$rate = 8000) {
@@ -365,18 +351,6 @@ $borderless = [pscustomobject]@{ client = "0,24,0,0"; page = "0,82,0,0" }
 function InsetsAre($frame, $client, $want) {
     $now = Insets $frame $client
     $now.client -eq $want.client -and $now.page -eq $want.page
-}
-# The windows the webview's processes have on show of their own, as WebView2's own download dialog is.
-function WebViewPopups($procId) {
-    $all = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'")
-    $ids = @{}
-    $ids[[int]$procId] = $true
-    do {
-        $grew = $false
-        foreach ($p in $all) { if ($ids.ContainsKey([int]$p.ParentProcessId) -and -not $ids.ContainsKey([int]$p.ProcessId)) { $ids[[int]$p.ProcessId] = $true; $grew = $true } }
-    } while ($grew)
-    $ids.Remove([int]$procId)
-    @($ids.Keys | ForEach-Object { [W]::TopLevel([uint32]$_) } | Where-Object { [W]::IsWindowVisible($_) })
 }
 
 "=== smoke test: $Label ==="

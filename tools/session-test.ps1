@@ -45,7 +45,6 @@ PutBrowserIn
 ResetBrowserSettings
 
 function Shown($procId) { @(Frames $procId | Where-Object { [W]::IsWindowVisible($_) }) }
-function UrlOf($client) { [W]::Text((Control $client 1003)) }
 # Waits until the tab in view has stopped loading for a second: its reload button says reload,
 # not stop. A tab given its pages has its title from the start, and only takes Back and
 # Forward once it has made them its history and loaded the page it shows.
@@ -66,7 +65,6 @@ function Click($client, [int]$id) {
 function NewTab($client) {
     [void][W]::PostMessage($client, 0x0111, [IntPtr]1101, [IntPtr]::Zero)  # WM_COMMAND kIdNewTab
 }
-function PlaceOf($frame) { $r = New-Object W+RECT; [void][W]::GetWindowRect($frame, [ref]$r); $r }
 # The browser window whose top left corner is there. Frames are listed from the front, so
 # the first of them is only the first window while it is the only one.
 function FrameAt($procId, [int]$left, [int]$top) {

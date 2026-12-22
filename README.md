@@ -1151,9 +1151,9 @@ history, its journal, or the windows and tabs kept; then it ends Winamp from out
 after a page was visited, and checks that the next start has that page in the history
 from the journal. Its downloads go to a folder in its scratch copy,
 never to the Downloads folder in use. With the debugging port on, it checks that a window
-of Claude's is in a browser profile of its own. It has no extensions, as the test needs no
-network; Bitwarden and the wrapper's refusals were tried by hand in a scratch Winamp (see
-[Bitwarden](#bitwarden)).
+of Claude's is in a browser profile of its own. It has no extensions, which have a test of
+their own, below; the wrapper's refusals of Bitwarden's pages were tried by hand in a
+scratch Winamp (see [Bitwarden](#bitwarden)).
 
 It also has a page play a tone too quiet to hear and checks that Winamp plays it for the
 visualizers and stops, leaves the playlist alone, and gives way to Stop and Play. What
@@ -1203,9 +1203,31 @@ folder's `shots`.
 powershell -ExecutionPolicy Bypass -File tools\devtools-test.ps1
 ```
 
-Keyboard shortcuts are the one thing neither covers; those are tried by hand. The keys
+And so do the extensions (port 9337), in three parts, each from a browser with nothing in
+it. `-Part` runs one alone, and with a `-ScratchDir`, `-Instance` and `-DebugPort` for each
+they can run side by side:
+
+- `Own`: extensions the test writes itself, put in their folders as if fetched, which needs
+  no network. Their buttons, a popup's size, its closing and what it is told of the tabs; the
+  graphics process and the popup's own ended on purpose; updates, one that goes in by itself
+  and one that waits to be allowed; the extensions page and all that can be done on it; a new
+  profile; and a theme the browser process dies of, given up on after the second time.
+- `Store`: uBlock Origin Lite installed, used, removed and installed again with the Chrome
+  Web Store's own button, and what isn't added: one the user cancels, one that can't be put
+  in place, and a theme. The browser's own questions are read and answered by UI Automation.
+- `Bitwarden`: added from the store, its popup, its shortcut, and the window it asks for to
+  unlock the vault. Nothing is signed in to.
+
+The last two use the store as it is that day, and fail when it can't be reached or its pages
+have changed.
+
+```
+powershell -ExecutionPolicy Bypass -File tools\extensions-test.ps1
+```
+
+Keyboard shortcuts are the one thing these don't cover; those are tried by hand. The keys
 held with a click on Back or Forward, Ctrl+Shift+T, and Ctrl+N in Winamp's windows and the
-browser's, are the exception: the smoke test shares the browser thread's keyboard state
+browser's, are the exception: the tests share the browser thread's keyboard state
 for a moment, which leaves the real keyboard alone. So is Escape, which needs no other
 key and can be sent to a window.
 
@@ -1225,6 +1247,7 @@ tests\vis_probe\          the visualization plugin the smoke test writes down wh
 tools\smoke-test.ps1      the smoke test
 tools\session-test.ps1    the test of the windows and tabs coming back as Winamp starts
 tools\devtools-test.ps1   the test of the DevTools docked in the window
+tools\extensions-test.ps1  the test of the extensions, their updates and the Chrome Web Store
 tools\own-desktop.ps1     runs a test script on a desktop of its own, out of sight; the test scripts start themselves through it
 tools\test-common.ps1     what the test scripts share, which each reads in
 tools\register-browser.ps1  registers Exodium with Windows as a browser, and puts it in the Start menu

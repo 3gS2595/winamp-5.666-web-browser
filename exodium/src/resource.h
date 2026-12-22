@@ -39,9 +39,10 @@
 #define IDC_PREFS_START_MENU 1313
 #define IDC_PREFS_SOUND_IN_VISUALIZERS 1314
 #define IDC_PREFS_GLOW_ALWAYS 1315     // in the Looks box, under the glow's list
-#define IDC_PREFS_BITWARDEN 1316       // beside the close buttons' box, the page having no room under the others
 #define IDC_PREFS_RESTORE_WINDOWS 1317 // the first in the Options box
-#define IDC_PREFS_SLEEP_TABS 1318      // beside the Start menu's box, as Bitwarden's is beside the close buttons'
+#define IDC_PREFS_SLEEP_TABS 1318      // beside the Start menu's box, the page having no room under the others
+// The button that opens the extensions page, beside the close buttons' box.
+#define IDC_PREFS_EXTENSIONS 1319
 // The note at the foot of the options, which says why the Start menu's entry can't be made.
 #define IDC_PREFS_START_MENU_NOTE 1331
 // What the glow's sliders are at, and a square of its colour.

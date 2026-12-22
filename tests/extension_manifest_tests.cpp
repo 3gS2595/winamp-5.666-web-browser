@@ -27,6 +27,13 @@ TEST_CASE(ReadsWhatExodiumShowsOfAnExtension) {
     EXPECT_EQ(manifest->popup, L"popup.html");
     EXPECT_EQ(manifest->optionsPage, L"dashboard.html");
     EXPECT_EQ(manifest->icon, L"img/icon_32.png");
+    EXPECT(!manifest->isTheme);
+}
+
+TEST_CASE(KnowsAThemeFromAnExtension) {
+    const auto theme = ReadExtensionManifest(
+        R"({"manifest_version": 2, "version": "3", "name": "Just Black", "theme": {"colors": {"frame": [0, 0, 0]}}})", 32);
+    EXPECT(theme && theme->isTheme);
 }
 
 TEST_CASE(TakesTheExtensionPictureNearestTheSizeWanted) {

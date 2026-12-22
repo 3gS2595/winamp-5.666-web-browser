@@ -68,6 +68,7 @@ TEST_CASE(AddressesWithTheirSchemeAreTakenAsTheyStand) {
     EXPECT_EQ(Typed(L"view-source:https://example.com"), L"view-source:https://example.com");
     EXPECT_EQ(Typed(L"EXODIUM://History"), kHistoryUrl);
     EXPECT_EQ(Typed(L"exodium://bookmarks"), kBookmarksUrl);
+    EXPECT_EQ(Typed(L"exodium://extensions"), kExtensionsUrl);
     // A file on this computer, by its path.
     EXPECT_EQ(Typed(LR"(C:\My Pages\page.html)"), L"file:///C:/My%20Pages/page.html");
     EXPECT_EQ(Typed(LR"(\\server\share\page.html)"), L"file://server/share/page.html");
@@ -109,6 +110,7 @@ TEST_CASE(WhatIsNoAddressIsSearchedFor) {
 TEST_CASE(ThePluginsOwnPagesHaveNames) {
     EXPECT_EQ(PluginPageName(kHistoryUrl), std::wstring_view(kHistoryName));
     EXPECT_EQ(PluginPageName(kBookmarksUrl), std::wstring_view(kBookmarksName));
+    EXPECT_EQ(PluginPageName(kExtensionsUrl), std::wstring_view(kExtensionsName));
     EXPECT(PluginPageName(L"https://example.com/").empty());
     EXPECT(PluginPageName(L"").empty());
 }

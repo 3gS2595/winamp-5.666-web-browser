@@ -58,8 +58,6 @@ Remove-Item "$wa\Plugins\in_exodium.dll", "$wa\Plugins\vis_probe.dll" -ErrorActi
 $iniText = [System.IO.File]::ReadAllText("$ini\winamp.ini")
 $iniText = [regex]::Replace($iniText, '(?ms)^\[EmbedWndExample\]\r?\n.*?(?=^\[|\z)', "[EmbedWndExample]`r`nxpos=100`r`nypos=90`r`nwidth=900`r`nheight=638`r`n")
 $iniText = [regex]::Replace($iniText, '(?ms)^\[Exodium\]\r?\n.*?(?=^\[|\z)', "")
-# Bitwarden left out, as in the smoke test: it would be fetched from the Chrome Web Store.
-$iniText = $iniText.TrimEnd() + "`r`n[Exodium]`r`nbitwarden=0`r`n"
 [System.IO.File]::WriteAllText("$ini\winamp.ini", $iniText)
 
 Add-Type @"

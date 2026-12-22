@@ -49,7 +49,6 @@ struct Settings {
     GlowAround glow = GlowAround::Winamp; // what the black glow goes round while Winamp is in front
     GlowLook glowLook;                    // and how it looks
     bool glowAlways = false;              // shown whether Winamp is in front or not
-    bool bitwarden = true;                // Bitwarden is in the user's profile, kept up to date; see extensions.cpp
     bool sleepTabs = true; // tabs left out of view for a couple of hours give up their page; see sleeping_tabs.cpp
 
     friend bool operator==(const Settings&, const Settings&) = default;
@@ -67,8 +66,7 @@ struct FlagSetting {
 inline constexpr FlagSetting kFlagSettings[] = {
     {L"restore_windows", &Settings::restoreWindows}, {L"tab_close_buttons", &Settings::tabCloseButtons},
     {L"ctrl_n_in_winamp", &Settings::ctrlNInWinamp}, {L"sound_in_visualizers", &Settings::soundInVisualizers},
-    {L"glow_always", &Settings::glowAlways},         {L"bitwarden", &Settings::bitwarden},
-    {L"sleep_tabs", &Settings::sleepTabs},
+    {L"glow_always", &Settings::glowAlways},         {L"sleep_tabs", &Settings::sleepTabs},
 };
 
 // A line of the section.

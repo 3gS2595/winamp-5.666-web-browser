@@ -63,6 +63,7 @@
     <ClCompile Include="download_status_tests.cpp" />
     <ClCompile Include="extension_manifest_tests.cpp" />
     <ClCompile Include="extension_package_tests.cpp" />
+    <ClCompile Include="extensions_page_tests.cpp" />
     <ClCompile Include="glow_shape_tests.cpp" />
     <ClCompile Include="history_tests.cpp" />
     <ClCompile Include="search_engines_tests.cpp" />
@@ -86,6 +87,7 @@
     <ClCompile Include="..\exodium\src\download_status.cpp" />
     <ClCompile Include="..\exodium\src\extension_manifest.cpp" />
     <ClCompile Include="..\exodium\src\extension_package.cpp" />
+    <ClCompile Include="..\exodium\src\extensions_page.cpp" />
     <ClCompile Include="..\exodium\src\glow_shape.cpp" />
     <ClCompile Include="..\exodium\src\history.cpp" />
     <ClCompile Include="..\exodium\src\history_page.cpp" />

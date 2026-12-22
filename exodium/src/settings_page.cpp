@@ -38,7 +38,6 @@ constexpr Checkbox kCheckboxes[] = {
     {IDC_PREFS_CTRL_N_IN_WINAMP, &Settings::ctrlNInWinamp},
     {IDC_PREFS_SOUND_IN_VISUALIZERS, &Settings::soundInVisualizers},
     {IDC_PREFS_GLOW_ALWAYS, &Settings::glowAlways},
-    {IDC_PREFS_BITWARDEN, &Settings::bitwarden},
     {IDC_PREFS_SLEEP_TABS, &Settings::sleepTabs},
 };
 
@@ -384,6 +383,9 @@ bool OnPageCommand(HWND page, int id, int code) {
     case IDC_PREFS_START_MENU:
         if (code == BN_CLICKED) TakeStartMenu(page);
         return true;
+    case IDC_PREFS_EXTENSIONS:
+        if (code == BN_CLICKED) OpenForUser(kExtensionsUrl);
+        return true;
     case IDC_PREFS_GLOW_COLOR:
         if (code == BN_CLICKED) PickGlowColor(page);
         return true;
@@ -461,8 +463,6 @@ void ApplySettings() {
     FollowPageSound();
     // The glow goes round other windows, or stops.
     FollowGlow();
-    // Bitwarden is turned on or off in the profile, and its button comes or goes.
-    FollowExtensionSettings();
 }
 
 void RefreshTabStrips() {

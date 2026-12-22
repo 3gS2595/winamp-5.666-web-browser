@@ -18,6 +18,7 @@ struct ExtensionManifest {
     std::wstring popup;       // what its toolbar button opens
     std::wstring optionsPage; // its settings
     std::wstring icon;        // its toolbar picture
+    bool isTheme = false;     // colours and pictures for Chrome's own windows, and no extension
 };
 // Nothing for a manifest that isn't a JSON object, or has no name or no version. Of the
 // pictures the extension has, `icon` is the smallest of at least `iconSize` pixels, or else

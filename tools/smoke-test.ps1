@@ -115,8 +115,6 @@ Add-Type -AssemblyName System.Windows.Forms
 $iniText = [System.IO.File]::ReadAllText("$ini\winamp.ini")
 $iniText = [regex]::Replace($iniText, '(?ms)^\[EmbedWndExample\]\r?\n.*?(?=^\[|\z)', "[EmbedWndExample]`r`nxpos=100`r`nypos=90`r`nwidth=900`r`nheight=638`r`n")
 $iniText = [regex]::Replace($iniText, '(?ms)^\[Exodium\]\r?\n.*?(?=^\[|\z)', "")  # no debugging port, to begin with
-# Nor Bitwarden, which would be fetched from the Chrome Web Store: the test needs no network.
-$iniText = $iniText.TrimEnd() + "`r`n[Exodium]`r`nbitwarden=0`r`n"
 # The probe is the visualization plug-in, started whenever Winamp plays.
 foreach ($pair in @(@("visplugin_name", "vis_probe.dll"), @("visplugin_num", "0"), @("visplugin_autoexec", "1"))) {
     $line = "$($pair[0])=$($pair[1])"
@@ -1541,6 +1539,15 @@ window.open("opened.html", "_blank", features[location.search]);
         Notify $soundBox 0
         Check ((ExodiumIni).sound_in_visualizers -eq "1") "ticking it again writes that too"
     }
+
+    # The button beside the close buttons' box opens the extensions page, in a tab of its own.
+    $inView = @([W]::Title($frame), (TabButtons $client).Count)
+    Notify (PageControl $prefs 1319) 0
+    Check ((WaitFor { [W]::Title($frame) -eq "Extensions" } 20) -and (TabButtons $client).Count -eq $inView[1] + 1 -and [W]::Text((Control $client 1003)) -eq "exodium://extensions") "the Extensions button opens the page they are on: '$([W]::Title($frame))' '$([W]::Text((Control $client 1003)))'"
+    [void][W]::PostMessage($client, 0x0111, [IntPtr]1006, [IntPtr]::Zero)  # WM_COMMAND kIdCloseTab
+    [void](WaitFor { (TabButtons $client).Count -eq $inView[1] } 10)
+    if ([W]::Title($frame) -ne $inView[0]) { ClickTab (TabByText $client $inView[0]) }
+    Check (WaitFor { [W]::Title($frame) -eq $inView[0] } 10) "closed again, the tab that was in view is back: '$([W]::Title($frame))'"
 
     # The corner ornaments' skin, on the same page. Picked, the window's corners have it at
     # once: Venom's pictures are 731 of their pixels wide to Iron's 748, shown 332 and 340

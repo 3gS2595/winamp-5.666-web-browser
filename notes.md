@@ -1,6 +1,5 @@
 - bookmark support/chrome hijack
 - add non square option
-- add extension supprt to webview2??
 - translate page option
 - seperaete exodium from claude for exodium( they may already be seperated but i want to beable to release the web browser, without the claude tool stuff if i want to)
 - make the customm corner skinning optional and configurable in settings

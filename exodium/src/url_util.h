@@ -24,6 +24,9 @@ inline constexpr wchar_t kHistoryName[] = L"exodium://history";
 // The bookmarks page is made and served the same way.
 inline constexpr wchar_t kBookmarksUrl[] = L"https://exodium.invalid/bookmarks";
 inline constexpr wchar_t kBookmarksName[] = L"exodium://bookmarks";
+// And so is the extensions page.
+inline constexpr wchar_t kExtensionsUrl[] = L"https://exodium.invalid/extensions";
+inline constexpr wchar_t kExtensionsName[] = L"exodium://extensions";
 // What the address bar calls one of those pages, given its address; empty for any other.
 [[nodiscard]] std::wstring_view PluginPageName(std::wstring_view url) noexcept;
 

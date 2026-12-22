@@ -72,6 +72,7 @@
     <ClInclude Include="src\embed_frame.h" />
     <ClInclude Include="src\extension_manifest.h" />
     <ClInclude Include="src\extension_package.h" />
+    <ClInclude Include="src\extensions_page.h" />
     <ClInclude Include="src\gdiplus_headers.h" />
     <ClInclude Include="src\glow_shape.h" />
     <ClInclude Include="src\history.h" />
@@ -115,6 +116,8 @@
     <ClCompile Include="src\extension_package.cpp" />
     <ClCompile Include="src\extension_popup.cpp" />
     <ClCompile Include="src\extensions.cpp" />
+    <ClCompile Include="src\extensions_page.cpp" />
+    <ClCompile Include="src\extensions_ui.cpp" />
     <ClCompile Include="src\frame.cpp" />
     <ClCompile Include="src\library_frame.cpp" />
     <ClCompile Include="src\fullscreen.cpp" />

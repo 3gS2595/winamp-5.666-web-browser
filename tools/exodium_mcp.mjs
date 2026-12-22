@@ -1147,8 +1147,9 @@ function tabsShown(section, keep) {
 // ---- the user's password manager ----
 
 // An extension's page (Bitwarden's popup and windows, and the frames of its menus, have
-// these addresses), or the browser's own page that manages extensions.
+// these addresses), or a page that manages extensions: the browser's own, or Exodium's.
 const isExtensionUrl = url =>
+  /^(view-source:)?https:\/\/exodium\.invalid\/extensions/i.test(String(url ?? "").trim()) ||
   /^(view-source:)?chrome-extension:/i.test(String(url ?? "").trim()) ||
   /^(view-source:)?(chrome|edge):\/\/extensions/i.test(String(url ?? "").trim());
 

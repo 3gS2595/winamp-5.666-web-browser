@@ -182,6 +182,7 @@ enum class HostKind {
 std::wstring_view PluginPageName(std::wstring_view url) noexcept {
     if (url == kHistoryUrl) return kHistoryName;
     if (url == kBookmarksUrl) return kBookmarksName;
+    if (url == kExtensionsUrl) return kExtensionsName;
     return {};
 }
 
@@ -226,6 +227,7 @@ std::wstring BuildSearchUrl(std::wstring_view query) {
 ResolvedInput ResolveAddressInput(std::wstring_view input) {
     if (EqualsIgnoreCase(input, kHistoryName)) return {kHistoryUrl, false};
     if (EqualsIgnoreCase(input, kBookmarksName)) return {kBookmarksUrl, false};
+    if (EqualsIgnoreCase(input, kExtensionsName)) return {kExtensionsUrl, false};
     // Before anything is taken for a scheme: a drive's letter and colon read as one.
     if (IsLocalPath(input)) {
         if (std::optional<std::wstring> file = ResolveOutsideLink(input)) return {std::move(*file), false};

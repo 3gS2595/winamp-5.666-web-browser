@@ -2,7 +2,8 @@
 // Web Store and kept up to date from there, and a little one of Exodium's own that tells an
 // extension's popup which tab it is for (extension_popup.cpp). Claude's tabs have a profile
 // of their own with no extensions in it (webview.cpp), so none ever reaches a page of
-// Claude's.
+// Claude's. What is installed is shown, and turned on and off and removed, on a page of
+// Exodium's own (extensions_ui.cpp).
 //
 // Each has a folder named by its id in Plugins\exodium_data\extensions, and what is
 // installed is what has a folder there. WebView2 keeps the extensions a profile has been
@@ -58,6 +59,8 @@ constexpr DWORD kRetryMs = 60 * 60 * 1000;
 constexpr std::size_t kMostAnswerBytes = 1 << 20;
 constexpr std::size_t kMostPackageBytes = 256u << 20;
 constexpr int kDownloadTries = 3;
+// The size of an extension's picture on the extensions page, twice what it is shown at.
+constexpr int kPagePictureSize = 64;
 
 // Beside an extension's folder, named as it is with one of these after it.
 constexpr wchar_t kStaged[] = L".new";          // the next version, until Winamp starts again
@@ -351,13 +354,20 @@ UINT FetchedMessage() {
     return message;
 }
 
+enum class Look {
+    Done,
+    Failed,
+    Theme, // it is no extension
+};
+
 struct Fetcher {
     HANDLE thread = nullptr;
     HANDLE stop = nullptr;           // set as Winamp exits
     HANDLE asked = nullptr;          // set when something is added to `wanted`
-    std::mutex mutex;                // for the two below
+    std::mutex mutex;                // for the three below
     HINTERNET request = nullptr;     // which the UI thread closes to cut a download short
     std::vector<std::string> wanted; // the ids of extensions to install
+    std::vector<std::pair<std::string, Look>> failed; // and of those that couldn't be, with why
     std::filesystem::path dir;       // ExtensionsDir(), worked out on the UI thread
     HWND winamp = nullptr;
 };
@@ -424,8 +434,6 @@ struct InternetHandle {
     return ::WaitForSingleObject(g_fetcher.stop, 0) == WAIT_OBJECT_0;
 }
 
-enum class Look { Done, Failed };
-
 // Asks the store for an extension's latest version, and fetches and unpacks it if it is
 // newer than the one in use and the one waiting, or if there is none yet.
 Look LookForNewVersion(const std::string& id) {
@@ -462,6 +470,12 @@ Look LookForNewVersion(const std::string& id) {
     std::error_code error;
     std::filesystem::remove_all(unpacking, error);
     if (!UnpackStoreExtension(*package, id, unpacking)) return Look::Failed;
+    // The store has the same button on a theme. The browser process dies of being given one.
+    const auto manifest = ReadExtensionManifest(ReadSmallFile(unpacking / L"manifest.json"), kPagePictureSize);
+    if (!manifest || manifest->isTheme) {
+        std::filesystem::remove_all(unpacking, error);
+        return manifest ? Look::Theme : Look::Failed;
+    }
     PutWindowsFixIn(unpacking);
     if (Stopping()) return Look::Done; // cleared away as Winamp next starts, and fetched again then
 
@@ -496,7 +510,11 @@ DWORD WINAPI FetchThread(void* module) {
             }
             for (const std::string& id : wanted) {
                 if (Stopping()) break;
-                if (LookForNewVersion(id) == Look::Failed) LogLine(L"The extension " + FromUtf8(id) + L" couldn't be fetched.");
+                if (const Look look = LookForNewVersion(id); look != Look::Done) {
+                    LogLine(L"The extension " + FromUtf8(id) + L" couldn't be fetched, or is a theme.");
+                    const std::scoped_lock lock(g_fetcher.mutex);
+                    g_fetcher.failed.emplace_back(id, look);
+                }
                 ::PostMessageW(g_fetcher.winamp, FetchedMessage(), 0, 0);
             }
         } else if (woke == WAIT_TIMEOUT) {
@@ -569,6 +587,15 @@ void StartFetching() {
     return UniqueIcon(icon);
 }
 
+// A picture of an extension's as an address a page can show it from.
+[[nodiscard]] std::wstring PictureAddress(const std::filesystem::path& folder, std::wstring_view picture) {
+    const auto path = SafeArchivePath(ToUtf8(picture));
+    const std::string file = path ? ReadSmallFile(folder / *path) : std::string();
+    if (file.empty()) return {};
+    return L"data:image/png;base64," +
+           FromUtf8(Base64Encode({reinterpret_cast<const std::uint8_t*>(file.data()), file.size()}));
+}
+
 // Makes the list of what is installed again from the folders. What the profile has said of
 // each is kept.
 void ListInstalled() {
@@ -576,9 +603,11 @@ void ListInstalled() {
     std::vector<InstalledExtension> installed;
     for (const std::string& id : InstalledIds(dir)) {
         const std::filesystem::path folder = FolderOf(dir, id);
+        const std::string text = ReadSmallFile(folder / L"manifest.json");
         // Drawn from twice the size it is shown at, which stays sharp on a screen at 200%.
-        const auto manifest = ReadExtensionManifest(ReadSmallFile(folder / L"manifest.json"), 2 * kExtensionIconSize);
-        if (!manifest) continue;
+        const auto manifest = ReadExtensionManifest(text, 2 * kExtensionIconSize);
+        const auto forPage = ReadExtensionManifest(text, kPagePictureSize);
+        if (!manifest || !forPage) continue;
         const InstalledExtension* const known = FindExtension(id);
         installed.push_back({.id = id,
                              .name = NameIn(folder, *manifest),
@@ -586,6 +615,7 @@ void ListInstalled() {
                              .popup = manifest->popup,
                              .optionsPage = manifest->optionsPage,
                              .icon = LoadIcon(folder, manifest->icon),
+                             .picture = PictureAddress(folder, forPage->icon),
                              .handle = known ? known->handle : nullptr});
     }
     std::ranges::sort(installed, {}, [](const InstalledExtension& extension) { return ToLower(extension.name); });
@@ -609,6 +639,27 @@ void ListInstalled() {
 void ExtensionsChanged() {
     FollowBitwarden();
     RefreshExtensionButtons();
+    RefreshExtensionsPages();
+}
+
+// Has the user told something, at the top of the extensions page.
+void Tell(std::wstring_view notice) {
+    LogLine(notice);
+    g_app.extensionsNotice = notice;
+    OpenForUser(kExtensionsUrl);
+}
+
+std::set<std::string> g_adding; // the ids of the extensions the user has asked for and that aren't in the profile yet
+
+// The profile didn't take one: one that was only just asked for goes again, and the user is told.
+void OnNotTaken(const std::string& id) {
+    const InstalledExtension* const extension = FindExtension(id);
+    if (g_adding.erase(id) == 0 || !extension) return;
+    const std::wstring name = extension->name;
+    RemoveFolder(ExtensionsDir(), id);
+    ListInstalled();
+    ExtensionsChanged();
+    Tell(name + L" wasn't added: it doesn't run in Exodium.");
 }
 
 [[nodiscard]] bool IsOn(ICoreWebView2BrowserExtension* extension) noexcept {
@@ -630,11 +681,17 @@ std::set<std::filesystem::path> g_giving; // the folders the profile is being gi
 int g_given = 0;                          // goes up as each has been
 // The ids of the extensions this browser process's profile didn't have, and was given again.
 std::set<std::string> g_missed;
+// How often the browser process has died with the profile being given each folder. It would
+// die over and over of one it can't take, with every page there is, as each new process is
+// given what the last one wasn't done with. The second time is the last, until Winamp starts
+// again or the user asks: once may be chance.
+std::map<std::filesystem::path, int> g_diedOf;
+constexpr int kMostDeaths = 2;
 
 // Gives the profile the extension in a folder.
 void GiveToProfile(const std::filesystem::path& folder) {
     ICoreWebView2Profile7* const profile = g_app.extensions.profile.Get();
-    if (!profile || !g_giving.insert(folder).second) return;
+    if (!profile || g_diedOf[folder] >= kMostDeaths || !g_giving.insert(folder).second) return;
     const HRESULT started = profile->AddBrowserExtension(
         folder.c_str(), Callback<ICoreWebView2ProfileAddBrowserExtensionCompletedHandler>(
                             [folder](HRESULT result, ICoreWebView2BrowserExtension* extension) -> HRESULT {
@@ -643,8 +700,10 @@ void GiveToProfile(const std::filesystem::path& folder) {
                                 if (FAILED(result) || !extension) {
                                     LogFailure(L"Adding the extension in " + folder.filename().native(),
                                                FAILED(result) ? result : E_FAIL);
+                                    OnNotTaken(ToUtf8(folder.filename().native()));
                                     return S_OK;
                                 }
+                                g_adding.erase(ToUtf8(folder.filename().native()));
                                 std::ofstream(folder / kGivenMark, std::ios::binary | std::ios::trunc);
                                 // The profile is asked again, rather than `extension`: one that
                                 // was off before is off still, and that says it is on.
@@ -690,10 +749,6 @@ void SortOutProfile(const std::map<std::string, ComPtr<ICoreWebView2BrowserExten
     const std::filesystem::path helperFolder = dir / kTabHelperFolder;
     if (needed && (!extensions.tabHelper || !GivenToProfile(helperFolder))) GiveToProfile(helperFolder);
     TurnOnOrOff(extensions.tabHelper.Get(), needed);
-
-    if (const InstalledExtension* const bitwarden = FindExtension(kBitwardenId)) {
-        TurnOnOrOff(bitwarden->handle.Get(), g_app.settings.bitwarden);
-    }
     ExtensionsChanged();
 }
 
@@ -736,7 +791,6 @@ void StartExtensions() {
     for (const std::string& id : InstalledIds(ExtensionsDir())) PutWindowsFixIn(FolderOf(ExtensionsDir(), id));
     ListInstalled();
     if (!g_app.extensions.installed.empty()) StartFetching();
-    if (g_app.settings.bitwarden && !FindExtension(kBitwardenId)) AddExtension(kBitwardenId);
 }
 
 void AddExtension(std::string_view id) {
@@ -748,11 +802,42 @@ void AddExtension(std::string_view id) {
     }
     StartFetching();
     if (!g_fetcher.thread) return;
+    g_diedOf.erase(FolderOf(ExtensionsDir(), id));
+    g_adding.emplace(id);
     {
         const std::scoped_lock lock(g_fetcher.mutex);
         g_fetcher.wanted.emplace_back(id);
     }
     ::SetEvent(g_fetcher.asked);
+}
+
+void TurnExtension(const InstalledExtension& extension, bool on) {
+    if (extension.handle) {
+        TurnOnOrOff(extension.handle.Get(), on);
+    } else if (on) { // the profile didn't take it: once more
+        const std::filesystem::path folder = FolderOf(ExtensionsDir(), extension.id);
+        g_diedOf.erase(folder);
+        GiveToProfile(folder);
+    }
+}
+
+void RemoveExtension(const InstalledExtension& extension) {
+    const auto removed = [id = extension.id] {
+        RemoveFolder(ExtensionsDir(), id);
+        ListInstalled();
+        ExtensionsChanged();
+    };
+    if (!extension.handle) { // the profile hasn't got it
+        removed();
+        return;
+    }
+    const HRESULT started = extension.handle->Remove(
+        Callback<ICoreWebView2BrowserExtensionRemoveCompletedHandler>([removed](HRESULT result) -> HRESULT {
+            if (SUCCEEDED(result)) removed();
+            else LogFailure(L"Removing an extension", result);
+            return S_OK;
+        }).Get());
+    if (FAILED(started)) LogFailure(L"Removing an extension", started);
 }
 
 void StopExtensions() {
@@ -805,30 +890,35 @@ void LookAtExtensions() {
 
 void ForgetExtensions() {
     CloseExtensionPopup();
-    g_giving.clear();
+    const std::set<std::filesystem::path> givenLast = std::exchange(g_giving, {});
     g_missed.clear();
     g_app.extensions.profile.Reset();
     g_app.extensions.tabHelper.Reset();
     for (InstalledExtension& extension : g_app.extensions.installed) extension.handle.Reset();
     ExtensionsChanged(); // the webview that kept the process up went with it, too
-}
-
-void FollowExtensionSettings() {
-    // Every change of setting comes here, a glow slider's each step of the way.
-    static std::optional<bool> followed;
-    if (std::exchange(followed, g_app.settings.bitwarden) == g_app.settings.bitwarden) return;
-    // Not before StartExtensions, which does what the settings read first ask for.
-    if (!g_app.extensions.profile) return;
-    if (g_app.settings.bitwarden && !FindExtension(kBitwardenId)) AddExtension(kBitwardenId);
-    LookAtExtensions();
+    for (const std::filesystem::path& folder : givenLast) {
+        if (++g_diedOf[folder] < kMostDeaths) continue;
+        LogLine(L"The browser process died twice of being given the extension in " + folder.filename().native() + L".");
+        OnNotTaken(ToUtf8(folder.filename().native()));
+    }
 }
 
 bool OnExtensionsMessage(UINT msg) {
     if (msg == 0 || msg != FetchedMessage()) return false;
-    if (!g_app.shutDown) {
-        ListInstalled();
-        LookAtExtensions();
+    if (g_app.shutDown) return true;
+    std::vector<std::pair<std::string, Look>> failed;
+    {
+        const std::scoped_lock lock(g_fetcher.mutex);
+        failed.swap(g_fetcher.failed);
     }
+    for (const auto& [id, look] : failed) {
+        g_adding.erase(id);
+        Tell(look == Look::Theme
+                 ? L"The theme wasn't added: themes for Chrome don't work in Exodium."
+                 : L"The extension wasn't added: it couldn't be fetched from the Chrome Web Store and checked.");
+    }
+    ListInstalled();
+    LookAtExtensions();
     return true;
 }
 

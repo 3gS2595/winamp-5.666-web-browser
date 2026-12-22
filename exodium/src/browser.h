@@ -533,6 +533,7 @@ struct InstalledExtension {
     std::wstring popup;       // what its toolbar button opens
     std::wstring optionsPage; // its settings
     UniqueIcon icon;          // for its toolbar button; none if its picture couldn't be read
+    std::wstring picture;     // for the extensions page: an address with the picture in it, or empty
     // As the profile knows it, once it has been given it and looked at.
     ComPtr<ICoreWebView2BrowserExtension> handle;
 };
@@ -594,6 +595,7 @@ struct App {
     std::vector<Tab> downloadKeepers;
 
     Extensions extensions;
+    std::wstring extensionsNotice; // what the extensions page says at its top the next time it is made
 
     UINT debuggingPort = 0; // the port tools drive the browser through; see webview.cpp. 0 for none
     // Where the DevTools are docked and how large, as the user left them; see devtools_panel.cpp.
@@ -784,8 +786,11 @@ struct PopupRequest {
 // A window for a page that asked for one of its own. Like one made for a dragged-out
 // tab it starts empty and out of sight; the caller shows it once its tab is in.
 BrowserWindow* CreatePopupWindow(const BrowserWindow& opener, const PopupRequest& request);
-// Opens each link in App::pendingLinks: in a new tab of FrontUserWindow(), or in a window
-// of its own if there is none, or the link is Claude Code's or no link at all.
+// Opens a page in a new tab of FrontUserWindow(), or in a window of its own if there is none,
+// and brings the window to the front.
+void OpenForUser(const std::wstring& url);
+// Opens each link in App::pendingLinks: as OpenForUser does, but in a window of its own if it
+// is no link at all, and in Claude's if it is Claude Code's.
 void OpenPendingLinks();
 // A window's place, moved onto the screen nearest it and made no larger than that screen,
 // for a place kept from a time when the screens may have been otherwise.
@@ -1314,6 +1319,9 @@ void StartExtensions();
 void StopExtensions();
 // Installs an extension from the Chrome Web Store, in the background.
 void AddExtension(std::string_view id);
+void TurnExtension(const InstalledExtension& extension, bool on);
+// Takes an extension out of the profile, with its data, and its files away.
+void RemoveExtension(const InstalledExtension& extension);
 // A webview of the user's profile is up: the profile is given the extensions it doesn't have
 // yet, once in each browser process.
 void LoadExtensions(ICoreWebView2* webview);
@@ -1322,8 +1330,6 @@ void LoadExtensions(ICoreWebView2* webview);
 void LookAtExtensions();
 // The browser process has died, and the profile and its extensions with it.
 void ForgetExtensions();
-// Bitwarden was turned on or off in the settings.
-void FollowExtensionSettings();
 // For Winamp's main window, which hears when an extension has been fetched: whether `msg`
 // was that.
 bool OnExtensionsMessage(UINT msg);
@@ -1338,6 +1344,15 @@ bool OnExtensionsMessage(UINT msg);
 // The helper's page that tells a popup the number of the tab with this DevTools target id.
 [[nodiscard]] std::wstring TabHelperUrl(std::wstring_view targetId);
 [[nodiscard]] bool IsTabHelperPage(std::wstring_view url);
+
+// ---- the extensions page (extensions_ui.cpp) ----
+
+// The page as it is now, and what it sends back when something on it is clicked, from a tab
+// in this window.
+[[nodiscard]] std::wstring ExtensionsPageHtml();
+void OnExtensionsPageMessage(BrowserWindow& win, std::wstring_view message);
+// Every tab that shows the page shows what is installed now.
+void RefreshExtensionsPages();
 
 // ---- the extensions' buttons and popups (extension_popup.cpp) ----
 

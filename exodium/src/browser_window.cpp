@@ -525,7 +525,22 @@ void OpenLinkInNewTab(BrowserWindow& win, std::wstring_view url) {
     ::SetForegroundWindow(win.frame);
 }
 
+void OpenInNewWindow(const std::wstring& url) {
+    BrowserWindow* const win = CreateBrowserWindow(true);
+    if (!win) return;
+    // Its webview is made from the message loop, so it isn't too late to say where it goes.
+    // Said here rather than left to the webview, so the address bar has it from the start.
+    win->tabs.front().pendingUrl = url;
+    UpdateUrlBox(*win);
+    ::SetForegroundWindow(win->frame);
+}
+
 } // namespace
+
+void OpenForUser(const std::wstring& url) {
+    if (BrowserWindow* const front = FrontUserWindow()) OpenLinkInNewTab(*front, url);
+    else OpenInNewWindow(url);
+}
 
 // A link that leads to no page the browser would show is dropped. No link at all, which
 // is what the Start menu's entry sends, is a window on the home page.
@@ -543,19 +558,8 @@ void OpenPendingLinks() {
             OpenClaudeTab(*url);
             continue;
         }
-        // A link goes in the window the user has in front, where there is one.
-        if (BrowserWindow* const front = url->empty() ? nullptr : FrontUserWindow()) {
-            OpenLinkInNewTab(*front, *url);
-            continue;
-        }
-        BrowserWindow* const win = CreateBrowserWindow(true);
-        if (!win) continue;
-        // Its webview is made from the message loop, so it isn't too late to say where it goes.
-        Tab& tab = win->tabs.front();
-        // Said here rather than left to the webview, so the address bar has it from the start.
-        tab.pendingUrl = url->empty() ? HomePage() : *url;
-        UpdateUrlBox(*win);
-        ::SetForegroundWindow(win->frame);
+        if (url->empty()) OpenInNewWindow(HomePage());
+        else OpenForUser(*url);
     }
 }
 

@@ -74,6 +74,7 @@ std::optional<ExtensionManifest> ReadExtensionManifest(std::string_view json, in
         if (key == L"default_locale") return ReadText(reader, manifest.defaultLocale);
         if (key == L"options_page") return ReadPath(reader, optionsPage);
         if (key == L"icons") return ReadPictures(reader, pictures);
+        if (key == L"theme") manifest.isTheme = true;
         if (key == L"options_ui" && reader.AtObject()) {
             return reader.Object([&](const std::wstring& name) {
                 return name == L"page" ? ReadPath(reader, optionsUiPage) : reader.Skip();

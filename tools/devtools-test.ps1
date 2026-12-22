@@ -61,12 +61,11 @@ Remove-Item "$wa\Plugins\in_exodium.dll", "$wa\Plugins\vis_probe.dll" -ErrorActi
 Remove-Item "$wa\Plugins\exodium_data" -Recurse -Force -ErrorAction SilentlyContinue
 
 # A modest window place, none of the settings of earlier runs, and the debugging port on.
-# Bitwarden is left out, as in the smoke test: it would be fetched from the Chrome Web
-# Store. The windows of the last run don't come back, so each run starts with the one.
+# The windows of the last run don't come back, so each run starts with the one.
 $iniText = [System.IO.File]::ReadAllText("$ini\winamp.ini")
 $iniText = [regex]::Replace($iniText, '(?ms)^\[EmbedWndExample\]\r?\n.*?(?=^\[|\z)', "[EmbedWndExample]`r`nxpos=100`r`nypos=90`r`nwidth=900`r`nheight=638`r`n")
 $iniText = [regex]::Replace($iniText, '(?ms)^\[Exodium\]\r?\n.*?(?=^\[|\z)', "")
-$iniText = $iniText.TrimEnd() + "`r`n[Exodium]`r`nbitwarden=0`r`nrestore_windows=0`r`nremote_debugging_port=$DebugPort`r`n"
+$iniText = $iniText.TrimEnd() + "`r`n[Exodium]`r`nrestore_windows=0`r`nremote_debugging_port=$DebugPort`r`n"
 [System.IO.File]::WriteAllText("$ini\winamp.ini", $iniText)
 
 Add-Type -ReferencedAssemblies System.Drawing @"

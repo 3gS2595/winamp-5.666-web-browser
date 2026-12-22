@@ -153,11 +153,18 @@ void OnWindowCloseRequested(int tabId) {
     }
 }
 
-// Requests for kHistoryUrl and kBookmarksUrl never reach the network; the page is made
+// The extensions are the user's alone: a tab of Claude's, in a profile of its own with none,
+// neither sees them nor has a say in them.
+[[nodiscard]] bool MayManageExtensions(int tabId) {
+    const TabLocation at = FindTab(tabId);
+    return at && !at.tab().forClaude;
+}
+
+// Requests for the plugin's own pages (url_util.h) never reach the network; the page is made
 // here, afresh for every visit, and no other page may show it in a frame. A tab copying
-// another's history hears of every page it asks for (see back_forward.cpp), and the
-// history and the bookmarks are no other address's to be given.
-void OnPluginPageRequested(ICoreWebView2WebResourceRequestedEventArgs* args) {
+// another's history hears of every page it asks for (see back_forward.cpp), and what is on
+// these pages is no other address's to be given.
+void OnPluginPageRequested(int tabId, ICoreWebView2WebResourceRequestedEventArgs* args) {
     if (!args || !g_app.environment) return;
     ComPtr<ICoreWebView2WebResourceRequest> request;
     if (FAILED(args->get_Request(&request))) return;
@@ -165,6 +172,7 @@ void OnPluginPageRequested(ICoreWebView2WebResourceRequestedEventArgs* args) {
     std::string html;
     if (uri == kHistoryUrl) html = ToUtf8(BuildHistoryPageHtml(g_app.history.entries()));
     else if (uri == kBookmarksUrl) html = ToUtf8(BookmarksPageHtml());
+    else if (uri == kExtensionsUrl && MayManageExtensions(tabId)) html = ToUtf8(ExtensionsPageHtml());
     else return;
 
     ComPtr<IStream> body;
@@ -176,16 +184,18 @@ void OnPluginPageRequested(ICoreWebView2WebResourceRequestedEventArgs* args) {
     }
 }
 
-// The history page names an entry to remove by sending its address, and the bookmarks
-// page says what was clicked on it (bookmarks.h). No other page gets a say in what the
-// history or the bookmarks hold.
-void OnWebMessage(ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) {
+// The history page names an entry to remove by sending its address, and the bookmarks and
+// extensions pages say what was clicked on them (bookmarks.h, extensions_page.h). No other
+// page gets a say in what the history or the bookmarks hold, or in the extensions.
+void OnWebMessage(int tabId, ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) {
     const auto source = ComString(args, &ICoreWebView2WebMessageReceivedEventArgs::get_Source);
-    if (source != kHistoryUrl && source != kBookmarksUrl) return;
+    if (source != kHistoryUrl && source != kBookmarksUrl && source != kExtensionsUrl) return;
     const auto message = ComString(args, &ICoreWebView2WebMessageReceivedEventArgs::TryGetWebMessageAsString);
     if (!message) return;
     if (source == kBookmarksUrl) {
         OnBookmarksPageMessage(sender, *message);
+    } else if (source == kExtensionsUrl) {
+        if (MayManageExtensions(tabId)) OnExtensionsPageMessage(*FindTab(tabId).window, *message);
     } else if (g_app.history.Remove(*message)) {
         SaveHistorySoon(true); // on disk at once: it was taken out to be gone
     }
@@ -407,20 +417,21 @@ void WireTabEvents(int tabId) {
 
     webview->AddWebResourceRequestedFilter(kHistoryUrl, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     webview->AddWebResourceRequestedFilter(kBookmarksUrl, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    webview->AddWebResourceRequestedFilter(kExtensionsUrl, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     webview->add_WebResourceRequested(
-        Callback<ICoreWebView2WebResourceRequestedEventHandler>([](ICoreWebView2*,
-                                                                   ICoreWebView2WebResourceRequestedEventArgs* args)
+        Callback<ICoreWebView2WebResourceRequestedEventHandler>([tabId](ICoreWebView2*,
+                                                                        ICoreWebView2WebResourceRequestedEventArgs* args)
                                                                     -> HRESULT {
-            OnPluginPageRequested(args);
+            OnPluginPageRequested(tabId, args);
             return S_OK;
         }).Get(),
         nullptr);
 
     webview->add_WebMessageReceived(
-        Callback<ICoreWebView2WebMessageReceivedEventHandler>([](ICoreWebView2* sender,
-                                                                 ICoreWebView2WebMessageReceivedEventArgs* args)
+        Callback<ICoreWebView2WebMessageReceivedEventHandler>([tabId](ICoreWebView2* sender,
+                                                                      ICoreWebView2WebMessageReceivedEventArgs* args)
                                                                   -> HRESULT {
-            OnWebMessage(sender, args);
+            OnWebMessage(tabId, sender, args);
             return S_OK;
         }).Get(),
         nullptr);

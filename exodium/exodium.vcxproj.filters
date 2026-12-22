@@ -39,6 +39,9 @@
     <ClInclude Include="src\extension_package.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\extensions_page.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\gdiplus_headers.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -171,6 +174,12 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\extensions.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\extensions_page.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\extensions_ui.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\frame.cpp">

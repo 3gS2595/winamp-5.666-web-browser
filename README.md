@@ -30,8 +30,8 @@ A tabbed web browser that lives inside Winamp. It is a Winamp general purpose pl
 - A downloads panel of its own, in place of WebView2's download dialog, that never takes the
   keyboard: the shortcuts keep working while it is open, and Escape closes it
 - Extensions for Chrome, added from the Chrome Web Store and kept up to date from there, with
-  their buttons on the toolbar and their popups under them, as in Chrome. Bitwarden, the password manager, is
-  there to begin with (see [Extensions](#extensions))
+  their buttons on the toolbar and their popups under them, as in Chrome, and a page to turn
+  them on and off and remove them (`exodium://extensions`, see [Extensions](#extensions))
 - Windows that snap (dragged by the title bar to the screen's edges and corners, or with
   Win+arrow keys), maximize, minimize and have their own taskbar buttons. Maximized, a
   window drops Winamp's border on the left, right and bottom, and the page fills the screen
@@ -149,7 +149,8 @@ What is typed is taken for an address or a search by the text alone (`ResolveAdd
 in `url_util.h`):
 
 - An address with its scheme goes as it stands: `https://example.com`, `edge://gpu`,
-  `about:blank`. `exodium://history` and `exodium://bookmarks` are the browser's own pages.
+  `about:blank`. `exodium://history`, `exodium://bookmarks` and `exodium://extensions` are
+  the browser's own pages.
 - A site's name without one goes over https, with whatever follows it:
   `github.com/anthropics/claude-code`, `example.com:8443/app?x=1`.
 - This computer and the ones beside it go over http: `localhost:3000`, `127.0.0.1:8000`,
@@ -381,7 +382,18 @@ extension's page in the [Chrome Web Store](https://chromewebstore.google.com/) i
 the browser asks first, saying what the extension may do, and calls itself Microsoft Edge
 there, which WebView2 is made from. Its button is on the toolbar a few seconds later, and
 pages open by then are reached by it once they are loaded again. *Remove from Chrome* on the
-same page removes it, with its data.
+same page removes it, with its data. None is there to begin with.
+
+`exodium://extensions`, which *Extensions...* on Exodium's page in Winamp's Preferences opens
+too, lists what is installed. Each can be turned off and on again there, which takes effect at
+once and keeps its data, has its settings opened, and be removed, which asks first. The page
+also comes up by itself, with the reason at its top, when an extension couldn't be added: the
+package couldn't be fetched or didn't pass the checks below, or it is a theme, which the store
+offers with the same button. WebView2's browser process dies of being given a theme, and every
+page with it, so themes are turned away before that; anything else it dies of twice while
+being given it is left alone until Winamp starts again, and goes if it was only just added.
+Claude's tabs are given no such page,
+and Exodium takes no word on extensions from them (`extensions_ui.cpp`, `webview_events.cpp`).
 
 WebView2 would look for the package at an address that doesn't exist, as a download. That is
 caught (`StoreInstallId` in `extension_package.h`), only from the store's own pages, and
@@ -450,9 +462,7 @@ Private windows have no extensions, and neither do Claude Code's; see
 
 Bitwarden, the password manager, is an extension like any other (see
 [Extensions](#extensions)), and fills sign-in forms from the little menu it puts in a page's
-fields. It is fetched from the Chrome Web Store the first time Winamp starts with it on, and
-is there a few seconds later; the pages open by then get its menu once they are loaded again.
-Three things are done for it alone (`bitwarden.cpp`).
+fields. Three things are done for it alone (`bitwarden.cpp`).
 
 Ctrl+Shift+Y opens and closes its popup, as its own shortcut does in Chrome.
 
@@ -474,10 +484,6 @@ unlock in. That opens its popup under the toolbar button instead (`OpenRequested
 page the keyboard back: Bitwarden's own window would stay open, as WebView2 doesn't pass on
 its closing that window or bringing the page back to the front. The login field is then
 clicked again for the logins, where Chrome brings the menu back by itself.
-
-The checkbox *Bitwarden password manager* on Exodium's page in Winamp's Preferences turns
-it off and on again, at once: off, it stops running and its button goes, but it stays in
-the profile with its data.
 
 ## DevTools
 
@@ -611,14 +617,14 @@ clicked, typed text once the box is left or the Preferences are closed.
   there is a click on the tab, and tabs are closed with Ctrl+W, the toolbar's close
   button or a middle-click.
 - **Ctrl+N in Winamp opens a new Exodium window**: see [Keyboard](#keyboard). On to begin with.
-- **Bitwarden password manager**: see [Bitwarden](#bitwarden). On to begin with. It sits
-  beside the first checkbox, as there is no room under the others.
+- **Extensions...** opens the page the extensions are on; see [Extensions](#extensions). It
+  sits beside the checkbox for the close buttons, as there is no room under the others.
 - **Show Exodium in the Start menu**: makes or removes the Start menu's entry at once (see
   [The Start menu](#the-start-menu)). It shows whether the entry is there, however it got
   there or went, and isn't kept in `winamp.ini`. It needs `exodium_open.exe` in `Plugins`;
   without it, the page says so and the box can only be unticked.
 - **Put unused tabs to sleep**: see [Sleeping tabs](#sleeping-tabs). On to begin with. It
-  sits beside the Start menu's checkbox, as Bitwarden's does beside the close buttons'.
+  sits beside the Start menu's checkbox, for the same reason.
 - **Winamp's visualizers show page sound while Winamp is stopped**: see
   [The pages' sound in Winamp's visualizers](#the-pages-sound-in-winamps-visualizers). On
   to begin with; unticked while Winamp is playing a page's sound, Winamp stops.
@@ -675,7 +681,6 @@ restore_windows=0
 tab_close_buttons=0
 ctrl_n_in_winamp=0
 sound_in_visualizers=0
-bitwarden=0
 sleep_tabs=0
 ```
 
@@ -701,8 +706,8 @@ To add a checkbox to the page:
    `res\exodium.rc` under the last checkbox, 12 units further down. The page is full: the
    note at the foot of the *Options* box (`IDC_PREFS_START_MENU_NOTE`) and the *Looks* box
    move down with it, and the boxes above it have to give up the room. A checkbox with
-   few words can share a row with another instead, on its right at 140 units, as
-   Bitwarden's and the sleeping tabs' do.
+   few words can share a row with another instead, on its right at 140 units, as the
+   sleeping tabs' does.
 3. A line in `kCheckboxes` in `settings_page.cpp`.
 4. The browser reads it from `g_app.settings`. If something has to happen the moment it
    changes, that goes in `ApplySettings()` in `settings_page.cpp`.
@@ -944,8 +949,8 @@ What Claude sees of the rest is kept down:
 - The user's password manager is theirs alone. Claude's own tabs don't have it, but a
   tab of the user's that Claude is pointed at does: Bitwarden's menu there is a frame of the
   extension's in the page, and its popup and windows are the extension's pages. The wrapper
-  refuses to go to an extension's page or select one (they are left out of the tab lists,
-  with a count), and in a tab of the user's it refuses a click, drag, hover, typing or
+  refuses to go to an extension's page or `exodium://extensions`, or select one (they are
+  left out of the tab lists, with a count), and in a tab of the user's it refuses a click, drag, hover, typing or
   evaluation aimed at an element in an extension's frame (by ref or selector), a click or
   drag by coordinates that lands on one, and keys while the keyboard is in one (Bitwarden
   takes it there on ArrowDown). That check costs Playwright's half second, and is only made
@@ -1136,9 +1141,9 @@ history, its journal, or the windows and tabs kept; then it ends Winamp from out
 after a page was visited, and checks that the next start has that page in the history
 from the journal. Its downloads go to a folder in its scratch copy,
 never to the Downloads folder in use. With the debugging port on, it checks that a window
-of Claude's is in a browser profile of its own. Bitwarden is off in it, as turning it on
-would fetch it from the store, and the test needs no network; Bitwarden and the wrapper's
-refusals were tried by hand in a scratch Winamp (see [Bitwarden](#bitwarden)).
+of Claude's is in a browser profile of its own. It has no extensions, as the test needs no
+network; Bitwarden and the wrapper's refusals were tried by hand in a scratch Winamp (see
+[Bitwarden](#bitwarden)).
 
 It also has a page play a tone too quiet to hear and checks that Winamp plays it for the
 visualizers and stops, leaves the playlist alone, and gives way to Stop and Play. What
@@ -1252,6 +1257,7 @@ Inside `exodium\src`:
 | `downloads.cpp` | Downloads: following them in place of WebView2's dialog, and what the panel's buttons do to them |
 | `downloads_panel.cpp` | The downloads button on the toolbar and the panel it opens |
 | `extensions.cpp` | The extensions in the user's profile, and the helper: fetching them from the Chrome Web Store on a thread of its own, putting new versions in place, what is installed and on |
+| `extensions_ui.cpp` | What the extensions page shows, and what a click on it does |
 | `extension_popup.cpp` | The extensions' buttons on the toolbar and the popups they open |
 | `bitwarden.cpp` | What Bitwarden needs besides: keeping the browser process up while it is on, its popup for unlocking the vault, its shortcut |
 | `devtools_panel.cpp` | A tab's DevTools docked in its window: their webview on the debugging port's own DevTools page, the keys, *Inspect*, the strip along their top and the splitter |
@@ -1259,7 +1265,7 @@ Inside `exodium\src`:
 | `extension_package.cpp`, `extension_manifest.cpp` | The same as the logic files: the store's answer, a CRX3 package's signature, unzipping, the manifest's changes; and what is read out of a manifest and an extension's texts |
 | `settings_page.cpp` | Exodium's page in Winamp's Preferences, and what the browser does when a setting changes |
 | `start_menu.cpp` | Exodium's entry in the Start menu, which the page's checkbox makes and removes |
-| `suggestions.cpp`, `history.cpp`, `history_page.cpp`, `bookmarks.cpp`, `bookmarks_page.cpp`, `session_history.cpp`, `site_zoom.cpp`, `tab_order.cpp`, `tab_parts.cpp`, `url_util.cpp`, `text_util.cpp`, `download_status.cpp` | Logic with no window in it; this is what the unit tests build |
+| `suggestions.cpp`, `history.cpp`, `history_page.cpp`, `bookmarks.cpp`, `bookmarks_page.cpp`, `extensions_page.cpp`, `session_history.cpp`, `site_zoom.cpp`, `tab_order.cpp`, `tab_parts.cpp`, `url_util.cpp`, `text_util.cpp`, `download_status.cpp` | Logic with no window in it; this is what the unit tests build |
 | `json_reader.h` | The same: the JSON reader the DevTools protocol's answers, extensions' manifests and other browsers' bookmark files are read with |
 | `search_engines.cpp`, `settings.cpp` | The same: the search engines on offer and the one in use, and the settings and how `winamp.ini` keeps them |
 | `winamp_keys.cpp` | The same: whether Ctrl+N pressed in one of Winamp's windows opens a browser window |

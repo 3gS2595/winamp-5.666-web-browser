@@ -360,6 +360,21 @@ void WireProcessFailed(int tabId, ICoreWebView2* webview) {
         nullptr);
 }
 
+void WirePageProcessEnded(ICoreWebView2* webview, std::function<void()> then) {
+    webview->add_ProcessFailed(
+        Callback<ICoreWebView2ProcessFailedEventHandler>([then = std::move(then)](
+                                                             ICoreWebView2*,
+                                                             ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+            COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+            if (args && SUCCEEDED(args->get_ProcessFailedKind(&kind)) &&
+                kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
+                then();
+            }
+            return S_OK;
+        }).Get(),
+        nullptr);
+}
+
 void WireTabEvents(int tabId) {
     const TabLocation at = FindTab(tabId);
     if (!at || !at.tab().webview || !at.tab().controller) return;

@@ -1096,6 +1096,10 @@ void CreateWebViewForTab(BrowserWindow& owner, int tabId);
 void WireTabEvents(int tabId);
 // Hears of a process of a tab's webview ending, from before the tab is given the webview.
 void WireProcessFailed(int tabId, ICoreWebView2* webview);
+// Calls `then` when the process of the page in a webview that is no tab's ends. The graphics
+// process ending is no such thing: the webview starts another, and the page goes on. Nor is
+// the browser process ending, which takes every page, and of which the tabs' webviews tell.
+void WirePageProcessEnded(ICoreWebView2* webview, std::function<void()> then);
 // The page in the tab sourceTabId of win opened another: it gets a webview to load into,
 // in a new tab, or in a window of its own if that is what the page asked for.
 void OpenRequestedWindow(BrowserWindow& win, int sourceTabId, ICoreWebView2NewWindowRequestedEventArgs* args);

@@ -320,20 +320,7 @@ void Wire(int tabId, int serial, ICoreWebView2* webview, ICoreWebView2Controller
             return S_OK;
         }).Get(),
         nullptr);
-    // Their own page's process ending takes only them. The browser's takes every page, and
-    // the tab's webview says so (OnProcessFailed in webview_events.cpp).
-    webview->add_ProcessFailed(
-        Callback<ICoreWebView2ProcessFailedEventHandler>([tabId, serial](
-                                                             ICoreWebView2*,
-                                                             ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
-            COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
-            if (args && SUCCEEDED(args->get_ProcessFailedKind(&kind)) &&
-                kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
-                PostClose(tabId, serial, DevToolsClose::kPlain);
-            }
-            return S_OK;
-        }).Get(),
-        nullptr);
+    WirePageProcessEnded(webview, [tabId, serial] { PostClose(tabId, serial, DevToolsClose::kPlain); });
     controller->add_AcceleratorKeyPressed(
         Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
             [tabId, serial](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {

@@ -312,12 +312,7 @@ void WirePopup(ICoreWebView2* webview, ICoreWebView2Controller* controller) {
             return S_OK;
         }).Get(),
         nullptr);
-    webview->add_ProcessFailed(
-        Callback<ICoreWebView2ProcessFailedEventHandler>([](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*) -> HRESULT {
-            PostClose(false);
-            return S_OK;
-        }).Get(),
-        nullptr);
+    WirePageProcessEnded(webview, [] { PostClose(false); });
     controller->add_AcceleratorKeyPressed(
         Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>(
             [](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* args) -> HRESULT {

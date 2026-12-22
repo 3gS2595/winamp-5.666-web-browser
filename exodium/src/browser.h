@@ -1328,6 +1328,10 @@ void TurnExtension(const InstalledExtension& extension, bool on);
 void RemoveExtension(const InstalledExtension& extension);
 // Lets the version that waits for this go in when Winamp next starts, with all it asks for.
 void AllowNextVersion(const InstalledExtension& extension);
+// Has the user told, once, of each next version that waits to be allowed what it asks for. That
+// takes a window on show, and as Winamp starts there may be none yet, so it is tried again as
+// each comes up.
+void TellOfWaitingVersions();
 // A webview of the user's profile is up: the profile is given the extensions it doesn't have
 // yet, once in each browser process, and `then` is called once it has them, or with a failure
 // if the process or Winamp ends first.

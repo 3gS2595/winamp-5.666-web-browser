@@ -177,6 +177,7 @@ LRESULT CALLBACK ClientProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case kMsgInitWebView:
         if (const Tab* tab = ActiveTab(win); tab && !tab->controller) CreateWebViewForTab(win, tab->id);
+        TellOfWaitingVersions(); // the window may have come on show just now
         return 0;
     case kMsgDropTab:
         if (const auto drop = std::exchange(g_app.pendingDrop, std::nullopt)) DropDraggedTab(*drop);

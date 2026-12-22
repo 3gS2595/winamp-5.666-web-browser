@@ -751,18 +751,6 @@ void GiveToProfile(const std::filesystem::path& folder) {
     }
 }
 
-// Has the user told, once, of each next version that waits to be allowed what it asks for.
-void TellOfWaitingVersions() {
-    for (const InstalledExtension& extension : g_app.extensions.installed) {
-        if (extension.asks.empty()) continue;
-        const std::filesystem::path told = FolderOf(ExtensionsDir(), extension.id, kStaged) / kToldMark;
-        std::error_code ignored;
-        if (std::filesystem::exists(told, ignored) || !PutExtensionsPageBehind()) continue;
-        std::ofstream(told, std::ios::binary | std::ios::trunc);
-        LogLine(extension.name + L" " + extension.next + L" asks to be allowed more, and waits for that.");
-    }
-}
-
 // Goes through what the profile has, by id: each extension installed gets what the profile
 // knows it by, a folder the profile hasn't been given as it is now or has lost is given to it,
 // and one that was removed there goes here as well.
@@ -893,6 +881,17 @@ void AllowNextVersion(const InstalledExtension& extension) {
     WriteIfDifferent(FolderOf(ExtensionsDir(), extension.id, kStaged) / kAllowedMark, ToUtf8(extension.next));
     ListInstalled();
     ExtensionsChanged();
+}
+
+void TellOfWaitingVersions() {
+    for (const InstalledExtension& extension : g_app.extensions.installed) {
+        if (extension.asks.empty()) continue;
+        const std::filesystem::path told = FolderOf(ExtensionsDir(), extension.id, kStaged) / kToldMark;
+        std::error_code ignored;
+        if (std::filesystem::exists(told, ignored) || !PutExtensionsPageBehind()) continue;
+        std::ofstream(told, std::ios::binary | std::ios::trunc);
+        LogLine(extension.name + L" " + extension.next + L" asks to be allowed more, and waits for that.");
+    }
 }
 
 void StopExtensions() {

@@ -508,10 +508,6 @@ struct Member {
     return tags;
 }
 
-[[nodiscard]] bool IsExtensionId(std::string_view id) noexcept {
-    return id.size() == 32 && std::ranges::all_of(id, [](char c) { return c >= 'a' && c <= 'p'; });
-}
-
 // ---- unpacking ----
 
 [[nodiscard]] bool SafeNamePart(std::string_view part) {
@@ -649,6 +645,10 @@ std::optional<Bytes> HexDecode(std::string_view text) {
 }
 
 // ---- extension ids ----
+
+bool IsExtensionId(std::string_view id) noexcept {
+    return id.size() == 32 && std::ranges::all_of(id, [](char c) { return c >= 'a' && c <= 'p'; });
+}
 
 std::string ExtensionIdFromKey(ByteSpan publicKey) {
     const auto hash = Sha256({publicKey});
@@ -927,8 +927,8 @@ std::optional<std::string> PrepareManifest(std::string_view manifest, std::strin
     for (const json::Member& member : *members) {
         if (member.name == "key" || member.name == "side_panel") continue;
         next();
-        if (member.name == "permissions") {
-            out += R"("permissions": )";
+        if (member.name == "permissions" || member.name == "optional_permissions") {
+            out.append("\"").append(member.name).append("\": ");
             out += WithoutSidePanel(manifest.substr(member.valueBegin, member.end - member.valueBegin));
         } else {
             out += manifest.substr(member.begin, member.end - member.begin);

@@ -43,6 +43,8 @@ using Sha256Digest = std::array<std::uint8_t, 32>;
 
 // ---- extension ids ----
 
+// Whether it is made as an extension's id is: 32 letters from a to p.
+[[nodiscard]] bool IsExtensionId(std::string_view id) noexcept;
 // An extension's id: the first half of the SHA-256 of its public key, each four bits a
 // letter from a to p. 32 letters.
 [[nodiscard]] std::string ExtensionIdFromKey(ByteSpan publicKey);
@@ -119,9 +121,9 @@ struct ZipEntry {
 [[nodiscard]] std::optional<std::string> ManifestVersion(std::string_view manifest);
 // The manifest as WebView2 is to load it: with `keyBase64` as its "key", and without the
 // side panel. chrome.sidePanel.open takes WebView2's whole browser process down, every
-// tab with it; without the permission the API isn't there, and an extension that checks
-// for it (Bitwarden does) opens a window instead. Nothing for a manifest that isn't a
-// JSON object.
+// tab with it; without the permission, or a way to ask for it, the API isn't there, and an
+// extension that checks for it (Bitwarden does) opens a window instead. Nothing for a
+// manifest that isn't a JSON object.
 [[nodiscard]] std::optional<std::string> PrepareManifest(std::string_view manifest, std::string_view keyBase64);
 
 struct ServiceWorker {

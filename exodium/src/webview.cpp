@@ -19,7 +19,7 @@ using Microsoft::WRL::Callback;
 using ControllerCompletedHandler = ICoreWebView2CreateCoreWebView2ControllerCompletedHandler;
 using EnvironmentCompletedHandler = ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler;
 
-// Extensions are on, for Bitwarden (extensions.cpp).
+// Extensions are on; see extensions.cpp.
 //
 // Tools outside the browser, such as Claude Code, drive it over the DevTools protocol on
 // the port winamp.ini names. There is none unless it does: anything running on this

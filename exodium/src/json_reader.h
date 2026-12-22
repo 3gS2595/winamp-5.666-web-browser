@@ -1,6 +1,6 @@
 // Just enough of a JSON reader for what the plugin is handed as JSON: the DevTools
-// protocol's answers (session_history.cpp) and other browsers' bookmark files
-// (bookmarks.cpp). Values are read in the order they come, and the ones that aren't
+// protocol's answers (session_history.cpp), other browsers' bookmark files
+// (bookmarks.cpp) and extensions' manifests (extension_manifest.cpp). Values are read in the order they come, and the ones that aren't
 // wanted are skipped.
 #pragma once
 
@@ -29,6 +29,12 @@ public:
     [[nodiscard]] bool AtObject() noexcept {
         SkipSpace();
         return at_ < text_.size() && text_[at_] == L'{';
+    }
+
+    // Whether it is a string.
+    [[nodiscard]] bool AtString() noexcept {
+        SkipSpace();
+        return at_ < text_.size() && text_[at_] == L'"';
     }
 
     // An object: `member` is called with each key, reads its value and says whether it could.

@@ -29,8 +29,9 @@ A tabbed web browser that lives inside Winamp. It is a Winamp general purpose pl
   before (see [Picking up where it left off](#picking-up-where-it-left-off))
 - A downloads panel of its own, in place of WebView2's download dialog, that never takes the
   keyboard: the shortcuts keep working while it is open, and Escape closes it
-- Bitwarden, the password manager, fetched from the Chrome Web Store, checked and kept up to
-  date, with its button on the toolbar and its popup under it, as in Chrome
+- Extensions for Chrome, with their buttons on the toolbar and their popups under them, as in
+  Chrome, and kept up to date from the Chrome Web Store. Bitwarden, the password manager, is
+  there to begin with (see [Extensions](#extensions))
 - Windows that snap (dragged by the title bar to the screen's edges and corners, or with
   Win+arrow keys), maximize, minimize and have their own taskbar buttons. Maximized, a
   window drops Winamp's border on the left, right and bottom, and the page fills the screen
@@ -373,66 +374,90 @@ Files still go to the profile's download folder, the user's Downloads folder unl
 been changed, without asking. Claude Code's windows are left to WebView2's own dialog, as
 before: Playwright, which drives them, has its own way with downloads.
 
-## Bitwarden
+## Extensions
 
-Bitwarden's extension for Chrome runs in Exodium, in the browser's profile, where it fills
-sign-in forms from the little menu it puts in a page's fields. WebView2 has no toolbar for
-extensions, so Exodium has a button of its own at the toolbar's right end, with Bitwarden's
-picture: it opens Bitwarden's popup under it, the page Chrome shows under the extension's
-icon. So does Ctrl+Shift+Y. The popup goes as Chrome's does: on a click anywhere else, on
-Escape, on the button or Ctrl+Shift+Y again, and when Bitwarden closes it after filling a
-page. What Bitwarden opens itself, as when it pops its popup out into a window, opens in a
-window of Exodium's, the size of the popup.
+Extensions for Chrome run in Exodium, in the browser's profile. What is installed is what has
+a folder, named by the extension's id in the Chrome Web Store, in
+`Plugins\exodium_data\extensions`; an extension's data is in the profile, and stays with it
+from one version to the next.
 
-It is fetched from the Chrome Web Store the first time Winamp starts with it on, and is
-there a few seconds later; the pages open by then get its menu once they are loaded again.
-The store is asked once a day after that. A newer version is fetched in the background and
-put in place the next time Winamp starts, since an extension's files can't be changed under
-it while it runs. Nothing is put in place unless the package is signed with Bitwarden's own
-key, the one its id comes from (`extension_package.h`); the store's hash of the package is
-checked too. It is kept in `Plugins\exodium_data\extensions\bitwarden`, and its data (the
-account, the vault) in the browser profile, from one version to the next.
+WebView2 has no toolbar for extensions, so Exodium has buttons of its own at the toolbar's
+right end, one for each extension that has a popup, in the order of their names, with the
+extension's picture. A window too narrow for them and the address bar both goes without some.
+A button opens the extension's popup under it, the page Chrome shows under the extension's
+icon, as large as the page is. The popup goes as Chrome's does: on a click anywhere else, on
+Escape, on the button again, and when its page closes itself. A window or tab an extension
+opens is one of Exodium's.
+
+The store is asked for newer versions a minute after Winamp starts, and once a day after that.
+A newer version is fetched in the background and put in place the next time Winamp starts,
+since an extension's files can't be changed under it while it runs. Nothing is put in place
+unless the package is signed with the extension's own key, the one its id comes from
+(`extension_package.h`); the store's hash of the package is checked too.
 
 A new version's folder is given to the profile again as the browser starts, and marked with
 an `exodium-given.txt` once it has been. Without that, WebView2 reads the new version's
 manifest and pages but goes on running the old version's background script from its cache:
 Bitwarden 2026.10.2's asked for a file 2026.11.0 didn't have, and the vault couldn't be
-unlocked. Giving it again keeps the extension's data.
+unlocked. Giving it again keeps the extension's data. A folder with the mark that the profile
+no longer has was removed there, as the store's own *Remove from Chrome* does, and goes too.
 
-Bitwarden's own windows (the one for a passkey, an item popped out) need two things
+A popup asks the browser which tab it is over, and a WebView2 page is a tab in a window of its
+own to it, so the answer would be the popup itself. A script of Exodium's in the popup's page
+answers as Chrome does instead: with the tab in view, and that the popup is in no tab. The
+number extensions know a tab by is something only extensions can find out: a small extension
+of Exodium's own, `Plugins\exodium_data\extensions\exodium_tab_helper`, opens in the popup
+first and turns the tab's DevTools id into that number. The script also opens an extension's
+settings in a tab, where WebView2 would open a browser window that has nothing to do with
+Exodium (`extension_popup.cpp`).
+
+An extension's own windows (Bitwarden's for a passkey, an item popped out) need two things
 WebView2's `chrome.windows` doesn't do: `create` hands back nothing for the window it
 opened, so the passkey window never got its request, and `remove` drops the window's page
-but leaves the window open. So Exodium puts a fix in front of Bitwarden's service worker:
-`exodium_windows.js` finds the window `create` opened and hands it back, and sends a window
-of Bitwarden's that is removed to `exodium_close.html`, which closes it as any page closes
-its own window. The manifest names `exodium_background.js` as the service worker, which runs
-the fix and then Bitwarden's own; Bitwarden's files stay as they came. The fix makes only
-the calls Bitwarden can make itself, and reads, keeps and sends nothing. It is put in as a
-new version is unpacked and checked as Winamp starts (`PutWindowsFixIn`, `extensions.cpp`).
+but leaves the window open. So Exodium puts a fix in front of an extension's service worker,
+if that is a file at the top of its folder: `exodium_windows.js` finds the window `create`
+opened and hands it back, and sends a window of the extension's that is removed to
+`exodium_close.html`, which closes it as any page closes its own window. The manifest names
+`exodium_background.js` as the service worker, which runs the fix and then the extension's
+own; the extension's files stay as they came. The fix makes only the calls the extension can
+make itself, and reads, keeps and sends nothing. It is put in as a new version is unpacked
+and checked as Winamp starts (`PutWindowsFixIn`, `extensions.cpp`).
 
-Two things are changed in Bitwarden's manifest on the way. Its key goes in, so that it has
-the id it has in Chrome, which the Bitwarden desktop app knows it by (for unlocking with
-Windows Hello through the app). And the side panel's permission comes out:
-`chrome.sidePanel.open` takes WebView2's whole browser process down, every tab with it,
-and without the permission Bitwarden opens a window instead.
+Two things are changed in an extension's manifest on the way. Its key goes in, so that it has
+the id it has in Chrome. And the side panel's permission comes out: `chrome.sidePanel.open`
+takes WebView2's whole browser process down, every tab with it.
 
-Bitwarden fills the tab its popup is in, and a WebView2 page is a window of its own to it,
-so its popup would be in no tab. It is told the tab instead, the way it tells its own popped
-out windows, by a number only extensions can find out: a small extension of Exodium's own,
-`Plugins\exodium_data\extensions\exodium_tab_helper`, opens in the popup first and turns the
-tab's DevTools id into that number (`bitwarden_popup.cpp`).
+What doesn't work as in Chrome: extensions' own keyboard shortcuts (WebView2 doesn't pass them
+on), the entries they add to a page's context menu, side panels, and what they would show on
+their icons, such as a count. A popup that leaves it to its extension's background script to
+find the tab in view gets nowhere, as Dark Reader's does: that script is out of reach of
+Exodium's. The windows an extension opens don't close themselves by `chrome.windows.remove`
+from a page of their own.
 
-Bitwarden keeps an unlocked vault's key in the browser process's memory alone, unless told
+Private windows have no extensions, and neither do Claude Code's; see
+[Letting Claude Code drive it](#letting-claude-code-drive-it).
+
+## Bitwarden
+
+Bitwarden, the password manager, is an extension like any other (see
+[Extensions](#extensions)), and fills sign-in forms from the little menu it puts in a page's
+fields. It is fetched from the Chrome Web Store the first time Winamp starts with it on, and
+is there a few seconds later; the pages open by then get its menu once they are loaded again.
+Three things are done for it alone (`bitwarden.cpp`).
+
+Ctrl+Shift+Y opens and closes its popup, as its own shortcut does in Chrome.
+
+It keeps an unlocked vault's key in the browser process's memory alone, unless told
 otherwise in its own settings: its lock is "on browser restart" to begin with. WebView2 ends
 that process as soon as its last page goes, which is when every window of Exodium's has been
 closed, while Winamp goes on; the vault then locked, and the next login field brought up
 "Unlock your account" instead of the logins. So while Bitwarden is on, a page of the user's
 profile that is never shown (it stays on `about:blank`) keeps the process up until Winamp
-exits (`extensions.cpp`). With every window closed that costs about 280 MB of committed
-memory, most of it Bitwarden's own process (measured 2026-11-11, the working sets trimmed
-to almost nothing within seconds). The vault still locks when Winamp restarts, as it would
-with Chrome's restart; Bitwarden's PIN unlock (with "lock with master password on browser
-restart" off) makes that a few keys.
+exits. With every window closed that costs about 280 MB of committed memory, most of it
+Bitwarden's own process (measured 2026-11-11, the working sets trimmed to almost nothing
+within seconds). The vault still locks when Winamp restarts, as it would with Chrome's
+restart; Bitwarden's PIN unlock (with "lock with master password on browser restart" off)
+makes that a few keys.
 
 The "Unlock account" in Bitwarden's menu in a page asks for a window of Bitwarden's own to
 unlock in. That opens its popup under the toolbar button instead (`OpenRequestedWindow` in
@@ -441,16 +466,9 @@ page the keyboard back: Bitwarden's own window would stay open, as WebView2 does
 its closing that window or bringing the page back to the front. The login field is then
 clicked again for the logins, where Chrome brings the menu back by itself.
 
-What doesn't work as in Chrome: Bitwarden's own keyboard shortcuts (WebView2 doesn't pass
-them on; Ctrl+Shift+Y is Exodium's), the entries it adds to a page's context menu, and the
-count of logins it would show on its icon. Its other windows, such as the one for a new
-login from its menu in a page, open as windows of Exodium's and don't close themselves when
-Bitwarden is done with them, for the same reason as above.
-
 The checkbox *Bitwarden password manager* on Exodium's page in Winamp's Preferences turns
 it off and on again, at once: off, it stops running and its button goes, but it stays in
-the profile with its data, and isn't updated. Claude Code's windows never have it; see
-[Letting Claude Code drive it](#letting-claude-code-drive-it).
+the profile with its data.
 
 ## DevTools
 
@@ -1071,7 +1089,8 @@ on each side and what is kept of them, `exodium_open.exe`'s
 command line, and when Winamp plays the pages' sound and how `in_exodium.dll` cuts it
 into blocks for the visualizers. And extension packages: the store's answer, a CRX3
 package signed by a key the test makes (and changed after signing, or signed by another
-key), inflating, zip archives and the names in them, and the manifest's changes. With
+key), inflating, zip archives and the names in them, the manifest's changes, and what is
+read out of it: name, pages and picture. With
 `EXODIUM_TEST_CRX` naming a copy of Bitwarden's real package, that is checked and unpacked
 too.
 
@@ -1222,15 +1241,16 @@ Inside `exodium\src`:
 | `fullscreen.cpp`, `zoom.cpp` | Fullscreen video; per-site zoom, and what the toolbar says of it |
 | `downloads.cpp` | Downloads: following them in place of WebView2's dialog, and what the panel's buttons do to them |
 | `downloads_panel.cpp` | The downloads button on the toolbar and the panel it opens |
-| `extensions.cpp` | Bitwarden and the helper in the user's profile: fetching Bitwarden from the Chrome Web Store on a thread of its own, putting a new version in place, turning it on and off, keeping the browser process up while it is on |
-| `bitwarden_popup.cpp` | Bitwarden's button on the toolbar and the popup it opens |
+| `extensions.cpp` | The extensions in the user's profile, and the helper: fetching them from the Chrome Web Store on a thread of its own, putting new versions in place, what is installed and on |
+| `extension_popup.cpp` | The extensions' buttons on the toolbar and the popups they open |
+| `bitwarden.cpp` | What Bitwarden needs besides: keeping the browser process up while it is on, its popup for unlocking the vault, its shortcut |
 | `devtools_panel.cpp` | A tab's DevTools docked in its window: their webview on the debugging port's own DevTools page, the keys, *Inspect*, the strip along their top and the splitter |
 | `devtools_layout.cpp` | The same as the logic files: where the page, the splitter, the strip and the DevTools go on each side, what `winamp.ini` keeps of them, their address |
-| `extension_package.cpp` | The same as the logic files: the store's answer, a CRX3 package's signature, unzipping, the manifest's changes |
+| `extension_package.cpp`, `extension_manifest.cpp` | The same as the logic files: the store's answer, a CRX3 package's signature, unzipping, the manifest's changes; and what is read out of a manifest and an extension's texts |
 | `settings_page.cpp` | Exodium's page in Winamp's Preferences, and what the browser does when a setting changes |
 | `start_menu.cpp` | Exodium's entry in the Start menu, which the page's checkbox makes and removes |
 | `suggestions.cpp`, `history.cpp`, `history_page.cpp`, `bookmarks.cpp`, `bookmarks_page.cpp`, `session_history.cpp`, `site_zoom.cpp`, `tab_order.cpp`, `tab_parts.cpp`, `url_util.cpp`, `text_util.cpp`, `download_status.cpp` | Logic with no window in it; this is what the unit tests build |
-| `json_reader.h` | The same: the JSON reader the DevTools protocol's answers and other browsers' bookmark files are read with |
+| `json_reader.h` | The same: the JSON reader the DevTools protocol's answers, extensions' manifests and other browsers' bookmark files are read with |
 | `search_engines.cpp`, `settings.cpp` | The same: the search engines on offer and the one in use, and the settings and how `winamp.ini` keeps them |
 | `winamp_keys.cpp` | The same: whether Ctrl+N pressed in one of Winamp's windows opens a browser window |
 | `winamp_key_hook.cpp` | The hook on Winamp's thread that watches its windows for Ctrl+N |

@@ -204,6 +204,7 @@ bool OnTabTipNeeded(BrowserWindow& win, NMHDR* header) {
         if (IsClaudeUsing(tab)) win.tabTipText.append(L"\r\nClaude is working in this tab");
         else if (tab.forClaude) win.tabTipText.append(L"\r\nClaude Code's tab");
     }
+    else win.tabTipText = ExtensionButtonTip(win, button);
     info->lpszText = win.tabTipText.data();
     return true;
 }

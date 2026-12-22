@@ -61,6 +61,7 @@
     <ClCompile Include="corner_skins_tests.cpp" />
     <ClCompile Include="devtools_layout_tests.cpp" />
     <ClCompile Include="download_status_tests.cpp" />
+    <ClCompile Include="extension_manifest_tests.cpp" />
     <ClCompile Include="extension_package_tests.cpp" />
     <ClCompile Include="glow_shape_tests.cpp" />
     <ClCompile Include="history_tests.cpp" />
@@ -83,6 +84,7 @@
     <ClCompile Include="..\exodium\src\bookmarks_page.cpp" />
     <ClCompile Include="..\exodium\src\devtools_layout.cpp" />
     <ClCompile Include="..\exodium\src\download_status.cpp" />
+    <ClCompile Include="..\exodium\src\extension_manifest.cpp" />
     <ClCompile Include="..\exodium\src\extension_package.cpp" />
     <ClCompile Include="..\exodium\src\glow_shape.cpp" />
     <ClCompile Include="..\exodium\src\history.cpp" />

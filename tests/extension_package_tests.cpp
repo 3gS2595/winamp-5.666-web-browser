@@ -315,11 +315,11 @@ TEST_CASE(PreparesAManifestForWebView2) {
     // The side panel's permission and page are gone, and the key is the one given.
     EXPECT(!prepared->contains(R"("side_panel")"));
     EXPECT(prepared->contains(R"("permissions": ["activeTab", "storage"])"));
+    EXPECT(prepared->contains(R"("optional_permissions": [])")); // nor is it to be asked for later
     EXPECT(prepared->contains(R"("key": "QUJD+/0=")"));
     EXPECT(!prepared->contains(R"("old")"));
     // The rest as it was, and still a manifest.
     EXPECT(prepared->contains(R"("name": "Bitwarden \"Password\" Manager")"));
-    EXPECT(prepared->contains(R"("optional_permissions": [ "sidePanel" ])"));
     EXPECT(prepared->contains(R"("action": { "default_popup": "popup/index.html" })"));
     EXPECT(ManifestVersion(*prepared) == "2026.10.2");
 

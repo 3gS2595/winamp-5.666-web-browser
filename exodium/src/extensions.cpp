@@ -1,35 +1,43 @@
-// The browser extensions in the user's profile: Bitwarden, fetched from the Chrome Web Store
-// and kept up to date from there, and a little one of Exodium's own that tells Bitwarden's
-// popup which tab it is for (bitwarden_popup.cpp). Claude's tabs have a profile of their own
-// with no extensions in it (webview.cpp), so neither ever reaches a page of Claude's.
+// The browser extensions in the user's profile: any number of them, fetched from the Chrome
+// Web Store and kept up to date from there, and a little one of Exodium's own that tells an
+// extension's popup which tab it is for (extension_popup.cpp). Claude's tabs have a profile
+// of their own with no extensions in it (webview.cpp), so none ever reaches a page of
+// Claude's.
 //
-// WebView2 keeps the extensions a profile has been given, and loads each again from its
-// folder whenever the browser process starts. Bitwarden's folder is always the same one,
-// Plugins\exodium_data\extensions\bitwarden, so its data (the account, the vault) stays with
-// it from one version to the next. A newer version is fetched and checked in the background
-// and set aside beside it, and put in its place the next time Winamp starts, before the
-// browser process does: its files can't be changed under an extension that is running.
-// Only the very first version goes in at once, as nothing is using its folder yet.
+// Each has a folder named by its id in Plugins\exodium_data\extensions, and what is
+// installed is what has a folder there. WebView2 keeps the extensions a profile has been
+// given, whether each is on, and its data, and loads each again from its folder whenever the
+// browser process starts. The folder is always the same one, so the data (such as
+// Bitwarden's account and vault) stays with an extension from one version to the next. A
+// newer version is fetched and checked in the background and set aside beside it, and put in
+// its place the next time Winamp starts, before the browser process does: its files can't be
+// changed under an extension that is running. Only the very first version goes in at once,
+// as nothing is using its folder yet.
 //
 // Loading the folder again isn't enough for a new version, though: WebView2 reads its new
 // manifest but goes on running the background script of the version it was given, from its
 // cache. Bitwarden 2026.10.2's script asked for files 2026.11.0 no longer had, and failed
 // at everything until the folder was given to the profile again, which keeps its data. So
-// each folder is given once more when it is new, and marked when it has been.
+// each folder is given once more when it is new, and marked when it has been. One that is
+// marked but that the profile hasn't got was removed there, with the store's own "Remove
+// from Chrome", and its folder goes too.
 //
 // The store's packages are signed, and nothing is unpacked unless the signature made with
-// Bitwarden's own key checks out (extension_package.h).
+// the extension's own key checks out (extension_package.h).
 #include "browser.h"
 
+#include "extension_manifest.h"
 #include "extension_package.h"
 #include "gdiplus_headers.h"
 #include "text_util.h"
 
 #include <winhttp.h>
 
+#include <algorithm>
 #include <atomic>
 #include <fstream>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <system_error>
 
@@ -39,10 +47,9 @@ namespace {
 
 using Microsoft::WRL::Callback;
 
-// How long after start-up the store is first asked, so as not to slow Winamp's start, and
-// how often after that. Without Bitwarden yet, it is asked at once.
+// How long after start-up the store is first asked for newer versions, so as not to slow
+// Winamp's start, and how often after that.
 constexpr DWORD kFirstLookMs = 60 * 1000;
-constexpr DWORD kFirstInstallLookMs = 3 * 1000;
 constexpr DWORD kLookEveryMs = 24 * 60 * 60 * 1000;
 // A failed look is tried again sooner than a day.
 constexpr DWORD kRetryMs = 60 * 60 * 1000;
@@ -50,13 +57,13 @@ constexpr std::size_t kMostAnswerBytes = 1 << 20;
 constexpr std::size_t kMostPackageBytes = 256u << 20;
 constexpr int kDownloadTries = 3;
 
-constexpr wchar_t kBitwardenFolder[] = L"bitwarden";
-constexpr wchar_t kStagedFolder[] = L"bitwarden.new";       // the next version, until Winamp starts again
-constexpr wchar_t kUnpackingFolder[] = L"bitwarden.unpacking"; // the next version, while it is unpacked
-constexpr wchar_t kOldFolder[] = L"bitwarden.old";          // the last version, while the next takes its place
+// Beside an extension's folder, named as it is with one of these after it.
+constexpr wchar_t kStaged[] = L".new";          // the next version, until Winamp starts again
+constexpr wchar_t kUnpacking[] = L".unpacking"; // the next version, while it is unpacked
+constexpr wchar_t kOld[] = L".old";             // the last version, while the next takes its place
 constexpr wchar_t kTabHelperFolder[] = L"exodium_tab_helper";
 // In an extension's folder once the profile has been given it. A folder with new files comes
-// without it: Bitwarden's, whether its first version or one put in place of the last, and
+// without it: an extension's, whether its first version or one put in place of the last, and
 // the helper's, whenever the plugin writes it anew.
 constexpr wchar_t kGivenMark[] = L"exodium-given.txt";
 
@@ -67,17 +74,17 @@ constexpr wchar_t kGivenMark[] = L"exodium-given.txt";
 constexpr std::string_view kTabHelperManifest = R"({
    "manifest_version": 3,
    "name": "Exodium tab helper",
-   "description": "Tells Bitwarden's popup in Exodium which tab it is for.",
+   "description": "Tells an extension's popup in Exodium which tab it is for.",
    "version": "1.0",
    "permissions": [ "debugger" ],
    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqByt52TM09PhFLYEoTtPPzRfXyeROFIUVVOuXDNh39Z+dqpkNv+q+bfmrYRpUrNEBGmcgyWJbiJ5UcK9zQvyMhNzNLVh1u9eK6GeUv6QD9UsXOqsOHochyMmyf+vX77mKyz0oHqdkyMdmcCqD8Soih42GjOYcjZNb01MHgUt+K9Y13ZwGAX/NlAl022vTxPYBn9iV5pcFldWrTFwH9PJ4Em47KCvm+H5qftVPiRyS1UMr1O44hzxNac2yEH3Fo9tM4GY01hP5v9GvhCyQou6h7CEidaZjoNnNKFUoo9Svq6pqornxMNVi5hpnheexQeP6qKMTQQVk3Eq2jpIisI+twIDAQAB"
 }
 )";
-// Opened in Bitwarden's popup first, with the DevTools target id of the tab after the '#'.
+// Opened in an extension's popup first, with the DevTools target id of the tab after the '#'.
 // The debugger permission is for getTargets alone, which attaches to nothing: it is the one
 // thing that gives the id an extension's tabs API knows a tab by from the id DevTools does.
 constexpr std::string_view kTabHelperPage =
-    "<!doctype html><meta charset=\"utf-8\"><title>Bitwarden</title>"
+    "<!doctype html><meta charset=\"utf-8\"><title>Exodium</title>"
     "<body style=\"background:#101010\"></body><script src=\"tab.js\"></script>\n";
 constexpr std::string_view kTabHelperScript = R"(// Says which of the browser's tabs Exodium's tab is: the one with the DevTools target id
 // after the '#'.
@@ -88,18 +95,18 @@ chrome.debugger.getTargets(targets => {
 });
 )";
 
-// ---- Exodium's fix for chrome.windows, in Bitwarden's folder ----
+// ---- Exodium's fix for chrome.windows, in an extension's folder ----
 //
-// Bitwarden opens windows of its own (for a passkey, for unlocking, for an item popped out)
-// with chrome.windows.create, and closes them with chrome.windows.remove. In WebView2 the
-// first hands back nothing for the window it opened, and Bitwarden's passkey window, which
-// needs its id, never gets its request. The second drops the window's page but leaves the
-// window open with nothing in it, as WebView2 tells the browser nothing (both measured on
-// runtime 158). This script, run before Bitwarden's own in its service worker, makes both do
-// what they do in Chrome, with the same calls Bitwarden can make itself: it reads nothing of
-// the vault, keeps nothing, and talks to nothing outside the extension. Bitwarden's own files
-// stay as they came; the manifest names a little script of Exodium's as the service worker,
-// which runs this and then Bitwarden's.
+// Extensions open windows of their own with chrome.windows.create, as Bitwarden does for a
+// passkey, for unlocking and for an item popped out, and close them with
+// chrome.windows.remove. In WebView2 the first hands back nothing for the window it opened,
+// and Bitwarden's passkey window, which needs its id, never gets its request. The second
+// drops the window's page but leaves the window open with nothing in it, as WebView2 tells
+// the browser nothing (both measured on runtime 158). This script, run before the extension's
+// own in its service worker, makes both do what they do in Chrome, with the same calls the
+// extension can make itself: it reads nothing of what the extension keeps, keeps nothing, and
+// talks to nothing outside it. The extension's own files stay as they came; the manifest names
+// a little script of Exodium's as the service worker, which runs this and then the extension's.
 constexpr std::string_view kWindowsFixName = "exodium_windows.js";
 constexpr std::string_view kWorkerName = "exodium_background.js";
 constexpr std::string_view kWindowsFixScript = R"js(// Exodium (exodium\src\extensions.cpp): chrome.windows as Chrome has it, where WebView2
@@ -168,7 +175,7 @@ constexpr std::string_view kWindowsFixScript = R"js(// Exodium (exodium\src\exte
 // The page the fix sends a window it removes to. Not one a web page can open: it isn't among
 // the extension's web-accessible resources.
 constexpr std::string_view kCloserPageName = "exodium_close.html";
-constexpr std::string_view kCloserPage = "<!doctype html><meta charset=\"utf-8\"><title>Bitwarden</title>"
+constexpr std::string_view kCloserPage = "<!doctype html><meta charset=\"utf-8\"><title>Exodium</title>"
                                          "<body style=\"background:#101010\"></body><script src=\"exodium_close.js\"></script>\n";
 constexpr std::string_view kCloserScriptName = "exodium_close.js";
 constexpr std::string_view kCloserScript = "window.close();\n";
@@ -236,7 +243,7 @@ void WriteTabHelper() {
 
 // Puts the fix for chrome.windows in an extension's folder, its service worker running it
 // first, and has the folder given to the profile again if that changed anything. Only for a
-// service worker at the folder's top, beside which the one that runs it goes: Bitwarden's
+// service worker at the folder's top, beside which the one that runs it goes: an extension's
 // finds the rest of its scripts from where its service worker is.
 void PutWindowsFixIn(const std::filesystem::path& folder) {
     const std::filesystem::path manifestPath = folder / L"manifest.json";
@@ -256,24 +263,64 @@ void PutWindowsFixIn(const std::filesystem::path& folder) {
     if (worker->script != kWorkerName) {
         put(kWorkerName, ServiceWorkerRunning(kWindowsFixName, *worker));
         // The manifest last, and only once all it is to run is there: a service worker that
-        // can't load its scripts would leave Bitwarden with no background at all.
+        // can't load its scripts would leave the extension with no background at all.
         const std::optional<std::string> pointed = WithServiceWorker(manifest, kWorkerName);
         if (pointed && allThere) changed |= WriteIfDifferent(manifestPath, *pointed);
     }
     if (changed) TakeGivenMarkFrom(folder);
 }
 
-// The version fetched last time takes the place of the one in use. Run before the browser
-// process starts, which would be using the folder.
-void PutStagedVersionInPlace() {
-    const std::filesystem::path dir = ExtensionsDir();
-    const std::filesystem::path current = dir / kBitwardenFolder, staged = dir / kStagedFolder, old = dir / kOldFolder;
+[[nodiscard]] std::filesystem::path FolderOf(const std::filesystem::path& dir, std::string_view id,
+                                             std::wstring_view after = {}) {
+    return dir / FromUtf8(id).append(after);
+}
+
+// What the folders in `dir` are named, one by one.
+[[nodiscard]] std::vector<std::string> FolderNames(const std::filesystem::path& dir) {
+    std::vector<std::string> names;
     std::error_code error;
+    for (std::filesystem::directory_iterator at(dir, error), end; !error && at != end; at.increment(error)) {
+        names.push_back(ToUtf8(at->path().filename().native()));
+    }
+    return names;
+}
+
+// The ids of the extensions that are installed: those with a folder, and a manifest in it.
+[[nodiscard]] std::vector<std::string> InstalledIds(const std::filesystem::path& dir) {
+    std::vector<std::string> ids = FolderNames(dir);
+    std::erase_if(ids, [&dir](const std::string& id) { return !IsExtensionId(id) || !VersionIn(FolderOf(dir, id)); });
+    return ids;
+}
+
+// Takes an extension's files away, and a version of it that was waiting. The manifest goes
+// first: some of the files may be in use still, and without it what is left isn't an
+// extension any more, and goes when Winamp next starts.
+void RemoveFolder(const std::filesystem::path& dir, std::string_view id) {
+    std::error_code ignored;
+    std::filesystem::remove(FolderOf(dir, id) / L"manifest.json", ignored);
+    std::filesystem::remove_all(FolderOf(dir, id), ignored);
+    std::filesystem::remove_all(FolderOf(dir, id, kStaged), ignored);
+}
+
+// The version of an extension fetched last time takes the place of the one in use, and
+// anything left half done goes. Run before the browser process starts, which would be using
+// the folder.
+void PutStagedVersionInPlace(const std::filesystem::path& dir, std::string_view id) {
+    const std::filesystem::path current = FolderOf(dir, id), staged = FolderOf(dir, id, kStaged),
+                                old = FolderOf(dir, id, kOld);
+    std::error_code error;
+    std::filesystem::remove_all(FolderOf(dir, id, kUnpacking), error);
+    // Winamp went between the two renames below, last time.
+    if (!std::filesystem::exists(current, error)) std::filesystem::rename(old, current, error);
+    if (!std::filesystem::exists(current, error) && VersionIn(old)) return; // something has it open; next time
     std::filesystem::remove_all(old, error);
-    std::filesystem::remove_all(dir / kUnpackingFolder, error); // left half done when Winamp last went
+    if (!VersionIn(current)) {
+        RemoveFolder(dir, id); // it was removed, and some of its files were in use then
+        return;
+    }
     if (!VersionIn(staged)) return;
     error.clear();
-    if (std::filesystem::exists(current)) std::filesystem::rename(current, old, error);
+    std::filesystem::rename(current, old, error);
     if (error) return; // something has it open; next time
     std::filesystem::rename(staged, current, error);
     if (error) {
@@ -284,25 +331,35 @@ void PutStagedVersionInPlace() {
     std::filesystem::remove_all(old, error);
 }
 
+void PutStagedVersionsInPlace() {
+    const std::filesystem::path dir = ExtensionsDir();
+    std::set<std::string> ids; // once each: an extension can have more than one folder here
+    for (const std::string& name : FolderNames(dir)) {
+        if (std::string id = name.substr(0, name.find('.')); IsExtensionId(id)) ids.insert(std::move(id));
+    }
+    for (const std::string& id : ids) PutStagedVersionInPlace(dir, id);
+}
+
 // ---- fetching, on a thread of its own ----
 
-// The message the thread posts to Winamp's main window once the first version is in place.
-UINT InstalledMessage() {
-    static const UINT message = ::RegisterWindowMessageW(L"Exodium.ExtensionInstalled");
+// The message the thread posts to Winamp's main window once it has fetched what it was asked
+// for, or couldn't.
+UINT FetchedMessage() {
+    static const UINT message = ::RegisterWindowMessageW(L"Exodium.ExtensionFetched");
     return message;
 }
 
 struct Fetcher {
     HANDLE thread = nullptr;
     HANDLE stop = nullptr;           // set as Winamp exits
-    std::atomic<bool> wanted{false}; // Bitwarden is on in the settings
-    std::mutex mutex;                // for request, which the UI thread closes to cut a download short
-    HINTERNET request = nullptr;
-    std::filesystem::path dir; // ExtensionsDir(), worked out on the UI thread
+    HANDLE asked = nullptr;          // set when something is added to `wanted`
+    std::mutex mutex;                // for the two below
+    HINTERNET request = nullptr;     // which the UI thread closes to cut a download short
+    std::vector<std::string> wanted; // the ids of extensions to install
+    std::filesystem::path dir;       // ExtensionsDir(), worked out on the UI thread
     HWND winamp = nullptr;
 };
 Fetcher g_fetcher;
-bool g_started = false; // StartExtensions has run
 
 struct InternetHandle {
     HINTERNET handle = nullptr;
@@ -367,23 +424,23 @@ struct InternetHandle {
 
 enum class Look { Done, Failed };
 
-// Asks the store for Bitwarden's latest version, and fetches and unpacks it if it is newer
-// than the one in use and the one waiting.
-Look LookForNewVersion() {
+// Asks the store for an extension's latest version, and fetches and unpacks it if it is
+// newer than the one in use and the one waiting, or if there is none yet.
+Look LookForNewVersion(const std::string& id) {
     const std::filesystem::path& dir = g_fetcher.dir;
-    const std::optional<std::string> current = VersionIn(dir / kBitwardenFolder);
-    const std::optional<std::string> staged = VersionIn(dir / kStagedFolder);
+    const std::filesystem::path folder = FolderOf(dir, id), stagedFolder = FolderOf(dir, id, kStaged);
+    const std::optional<std::string> current = VersionIn(folder);
+    const std::optional<std::string> staged = VersionIn(stagedFolder);
 
     CoTaskMemString browserVersion;
     {
         LPWSTR version = nullptr;
         if (SUCCEEDED(::GetAvailableCoreWebView2BrowserVersionString(nullptr, &version))) browserVersion.reset(version);
     }
-    const auto answer = HttpsGet(StoreUpdateCheckUrl(kBitwardenId, browserVersion ? browserVersion.get() : L"0"),
-                                 kMostAnswerBytes);
+    const auto answer = HttpsGet(StoreUpdateCheckUrl(id, browserVersion ? browserVersion.get() : L"0"), kMostAnswerBytes);
     if (!answer) return Look::Failed;
     const auto release =
-        ParseStoreUpdateCheck(std::string_view(reinterpret_cast<const char*>(answer->data()), answer->size()), kBitwardenId);
+        ParseStoreUpdateCheck(std::string_view(reinterpret_cast<const char*>(answer->data()), answer->size()), id);
     if (!release) return Look::Failed;
     const std::string& have = staged && (!current || CompareVersions(*staged, *current) > 0) ? *staged : current.value_or("");
     if (!have.empty() && CompareVersions(release->version, have) <= 0) return Look::Done;
@@ -399,48 +456,67 @@ Look LookForNewVersion() {
         if (!said || !hash || !std::equal(said->begin(), said->end(), hash->begin(), hash->end())) return Look::Failed;
     }
 
-    const std::filesystem::path unpacking = dir / kUnpackingFolder;
+    const std::filesystem::path unpacking = FolderOf(dir, id, kUnpacking);
     std::error_code error;
     std::filesystem::remove_all(unpacking, error);
-    if (!UnpackStoreExtension(*package, kBitwardenId, unpacking)) return Look::Failed;
+    if (!UnpackStoreExtension(*package, id, unpacking)) return Look::Failed;
     PutWindowsFixIn(unpacking);
-    if (Stopping()) return Look::Done; // put in place on the next look, or taken apart then
+    if (Stopping()) return Look::Done; // cleared away as Winamp next starts, and fetched again then
 
     if (!current) {
-        // The first: nothing is using its folder yet, so it goes in at once.
-        std::filesystem::rename(unpacking, dir / kBitwardenFolder, error);
-        if (error) return Look::Failed;
-        ::PostMessageW(g_fetcher.winamp, InstalledMessage(), 0, 0);
+        // The first: nothing is using its folder yet, so it goes in at once. What an earlier
+        // removing left of it goes first.
+        std::filesystem::remove_all(folder, error);
+        std::filesystem::rename(unpacking, folder, error);
+        return error ? Look::Failed : Look::Done;
+    }
+    if (!VersionIn(folder)) { // it was removed meanwhile
+        std::filesystem::remove_all(unpacking, error);
         return Look::Done;
     }
-    std::filesystem::remove_all(dir / kStagedFolder, error);
-    std::filesystem::rename(unpacking, dir / kStagedFolder, error);
+    std::filesystem::remove_all(stagedFolder, error);
+    std::filesystem::rename(unpacking, stagedFolder, error);
     return error ? Look::Failed : Look::Done;
 }
 
 // Holds a reference to the plugin's DLL for as long as it runs, so that Winamp can't unload
 // it from under the thread if it is still busy as Winamp exits.
 DWORD WINAPI FetchThread(void* module) {
-    const bool installed = VersionIn(g_fetcher.dir / kBitwardenFolder).has_value();
-    DWORD wait = installed ? kFirstLookMs : kFirstInstallLookMs;
-    while (::WaitForSingleObject(g_fetcher.stop, wait) == WAIT_TIMEOUT) {
-        if (!g_fetcher.wanted) {
-            wait = kRetryMs;
-            continue;
+    const HANDLE events[] = {g_fetcher.stop, g_fetcher.asked};
+    DWORD wait = kFirstLookMs;
+    for (;;) {
+        const DWORD woke = ::WaitForMultipleObjects(static_cast<DWORD>(std::size(events)), events, FALSE, wait);
+        if (woke == WAIT_OBJECT_0 + 1) {
+            std::vector<std::string> wanted;
+            {
+                const std::scoped_lock lock(g_fetcher.mutex);
+                wanted.swap(g_fetcher.wanted);
+            }
+            for (const std::string& id : wanted) {
+                if (Stopping()) break;
+                if (LookForNewVersion(id) == Look::Failed) LogLine(L"The extension " + FromUtf8(id) + L" couldn't be fetched.");
+                ::PostMessageW(g_fetcher.winamp, FetchedMessage(), 0, 0);
+            }
+        } else if (woke == WAIT_TIMEOUT) {
+            wait = kLookEveryMs;
+            for (const std::string& id : InstalledIds(g_fetcher.dir)) {
+                if (!Stopping() && LookForNewVersion(id) == Look::Failed) wait = kRetryMs;
+            }
+        } else {
+            break; // Winamp is exiting
         }
-        wait = LookForNewVersion() == Look::Done ? kLookEveryMs : kRetryMs;
     }
     ::FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
 }
 
 void StartFetching() {
-    g_fetcher.wanted = true;
     if (g_fetcher.thread) return;
     g_fetcher.dir = ExtensionsDir();
     g_fetcher.winamp = g_app.winamp;
     if (!g_fetcher.stop) g_fetcher.stop = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!g_fetcher.asked) g_fetcher.asked = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
     HMODULE module = nullptr;
-    if (!g_fetcher.stop ||
+    if (!g_fetcher.stop || !g_fetcher.asked ||
         !::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&FetchThread), &module)) {
         return;
     }
@@ -448,74 +524,81 @@ void StartFetching() {
     if (!g_fetcher.thread) ::FreeLibrary(module);
 }
 
-// ---- keeping the browser process up ----
-//
-// Bitwarden keeps an unlocked vault's key in the browser process's memory, and nowhere
-// else unless told to: its lock is "on browser restart" to begin with. So the vault locks
-// whenever that process ends, and WebView2 ends it as soon as the last webview goes, which
-// is when every window of Exodium's has been closed, while Winamp goes on. Then the next
-// login asked for brings Bitwarden's "Unlock your account" up instead of the logins.
-//
-// So while Bitwarden is on, a webview of the user's profile that is never shown keeps the
-// process up until Winamp exits, as Chrome stays up while a window of its is open. It shows
-// nothing (it stays on about:blank), is asked to use as little memory as it can, and is no
-// tab: only the debugging port's tools see it, and they are shown their own tabs alone
-// (exodium_mcp.mjs).
-
-struct Keeper {
-    UniqueWindow window; // hidden, its parent
-    WebViewController controller;
-    bool pending = false;
-    int generation = 0; // goes up whenever it is let go, so that a late answer is let be
-};
-Keeper g_keeper;
-
-void LetBrowserProcessGo() {
-    ++g_keeper.generation;
-    g_keeper.pending = false;
-    g_keeper.controller.Close(); // before its parent, which would take it along
-    g_keeper.window.reset();
+// Has an extension fetched from the store and installed, in the background.
+void FetchExtension(std::string_view id) {
+    StartFetching();
+    if (!g_fetcher.thread) return;
+    {
+        const std::scoped_lock lock(g_fetcher.mutex);
+        g_fetcher.wanted.emplace_back(id);
+    }
+    ::SetEvent(g_fetcher.asked);
 }
 
-void KeepBrowserProcessUp() {
-    if (!g_app.settings.bitwarden || !g_app.extensions.profile || !g_app.environment || g_app.shutDown ||
-        g_keeper.controller || g_keeper.pending) {
-        return;
+// ---- what is installed ----
+
+// An extension's name, out of its texts in the user's language, or else in its own first one.
+[[nodiscard]] std::wstring NameIn(const std::filesystem::path& folder, const ExtensionManifest& manifest) {
+    const auto message = ManifestMessage(manifest.name);
+    if (!message) return manifest.name;
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH]{};
+    ::GetUserDefaultLocaleName(locale, static_cast<int>(std::size(locale)));
+    std::wstring full = locale;
+    std::ranges::replace(full, L'-', L'_'); // "en_GB", as the folders are named
+    for (const std::wstring& name : {full, full.substr(0, full.find(L'_')), manifest.defaultLocale}) {
+        const auto path = SafeArchivePath(ToUtf8(name));
+        if (!path) continue;
+        const std::string messages = ReadSmallFile(folder / L"_locales" / *path / L"messages.json");
+        if (auto text = LocaleMessage(messages, *message); text && !text->empty()) return *text;
     }
-    if (!g_keeper.window) {
-        g_keeper.window.reset(::CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"Exodium", WS_POPUP, 0,
-                                                0, 1, 1, nullptr, nullptr, g_app.instance, nullptr));
-        if (!g_keeper.window) return;
+    return manifest.name;
+}
+
+// A picture of an extension's, at the size of its toolbar button's. Read into memory first,
+// so that the file isn't held open.
+[[nodiscard]] UniqueIcon LoadIcon(const std::filesystem::path& folder, std::wstring_view picture) {
+    const auto path = SafeArchivePath(ToUtf8(picture));
+    if (!path) return {};
+    const std::string png = ReadSmallFile(folder / *path);
+    if (png.empty()) return {};
+    ComPtr<IStream> stream;
+    stream.Attach(::SHCreateMemStream(reinterpret_cast<const BYTE*>(png.data()), static_cast<UINT>(png.size())));
+    if (!stream) return {};
+    Gdiplus::Bitmap source(stream.Get());
+    if (source.GetLastStatus() != Gdiplus::Ok) return {};
+    Gdiplus::Bitmap sized(kExtensionIconSize, kExtensionIconSize, PixelFormat32bppARGB);
+    {
+        Gdiplus::Graphics graphics(&sized);
+        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        graphics.DrawImage(&source, 0, 0, kExtensionIconSize, kExtensionIconSize);
     }
-    const int generation = ++g_keeper.generation;
-    g_keeper.pending = true;
-    const HRESULT started = g_app.environment->CreateCoreWebView2Controller(
-        g_keeper.window.get(),
-        Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-            [generation](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
-                if (generation != g_keeper.generation) {
-                    if (controller) controller->Close();
-                    return S_OK;
-                }
-                g_keeper.pending = false;
-                if (FAILED(result) || !controller) {
-                    LogFailure(L"Keeping the browser process up for Bitwarden", FAILED(result) ? result : E_FAIL);
-                    return S_OK;
-                }
-                controller->put_IsVisible(FALSE);
-                ComPtr<ICoreWebView2> webview;
-                ComPtr<ICoreWebView2_19> webview19;
-                if (SUCCEEDED(controller->get_CoreWebView2(&webview)) && webview && SUCCEEDED(webview.As(&webview19))) {
-                    webview19->put_MemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
-                }
-                g_keeper.controller = WebViewController(controller);
-                return S_OK;
-            })
-            .Get());
-    if (FAILED(started)) {
-        g_keeper.pending = false;
-        LogFailure(L"Keeping the browser process up for Bitwarden", started);
+    HICON icon = nullptr;
+    if (sized.GetHICON(&icon) != Gdiplus::Ok) return {};
+    return UniqueIcon(icon);
+}
+
+// Makes the list of what is installed again from the folders. What the profile has said of
+// each is kept.
+void ListInstalled() {
+    const std::filesystem::path dir = ExtensionsDir();
+    std::vector<InstalledExtension> installed;
+    for (const std::string& id : InstalledIds(dir)) {
+        const std::filesystem::path folder = FolderOf(dir, id);
+        // Drawn from twice the size it is shown at, which stays sharp on a screen at 200%.
+        const auto manifest = ReadExtensionManifest(ReadSmallFile(folder / L"manifest.json"), 2 * kExtensionIconSize);
+        if (!manifest) continue;
+        const InstalledExtension* const known = FindExtension(id);
+        installed.push_back({.id = id,
+                             .name = NameIn(folder, *manifest),
+                             .version = manifest->version,
+                             .popup = manifest->popup,
+                             .optionsPage = manifest->optionsPage,
+                             .icon = LoadIcon(folder, manifest->icon),
+                             .handle = known ? known->handle : nullptr});
     }
+    std::ranges::sort(installed, {}, [](const InstalledExtension& extension) { return ToLower(extension.name); });
+    g_app.extensions.installed = std::move(installed);
 }
 
 // ---- the extensions in the profile ----
@@ -531,116 +614,138 @@ void KeepBrowserProcessUp() {
     return profile7;
 }
 
-// Bitwarden's picture, at the size of the toolbar button's, from its folder. Read into
-// memory first, so that the file isn't held open.
-[[nodiscard]] UniqueIcon LoadBitwardenIcon() {
-    const std::filesystem::path images = ExtensionsDir() / kBitwardenFolder / L"images";
-    std::string png = ReadSmallFile(images / L"icon38.png");
-    if (png.empty()) png = ReadSmallFile(images / L"icon19.png");
-    if (png.empty()) return {};
-    ComPtr<IStream> stream;
-    stream.Attach(::SHCreateMemStream(reinterpret_cast<const BYTE*>(png.data()), static_cast<UINT>(png.size())));
-    if (!stream) return {};
-    Gdiplus::Bitmap source(stream.Get());
-    if (source.GetLastStatus() != Gdiplus::Ok) return {};
-    Gdiplus::Bitmap sized(kBitwardenIconSize, kBitwardenIconSize, PixelFormat32bppARGB);
-    {
-        Gdiplus::Graphics graphics(&sized);
-        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
-        graphics.DrawImage(&source, 0, 0, kBitwardenIconSize, kBitwardenIconSize);
-    }
-    HICON icon = nullptr;
-    if (sized.GetHICON(&icon) != Gdiplus::Ok) return {};
-    return UniqueIcon(icon);
+// What is installed, or what of it is on, has changed.
+void ExtensionsChanged() {
+    FollowBitwarden();
+    RefreshExtensionButtons();
 }
 
-void SetEnabled(ICoreWebView2BrowserExtension* extension, bool enabled) {
-    BOOL now = FALSE;
-    if (!extension || FAILED(extension->get_IsEnabled(&now)) || (now != FALSE) == enabled) return;
-    extension->Enable(enabled ? TRUE : FALSE,
+[[nodiscard]] bool IsOn(ICoreWebView2BrowserExtension* extension) noexcept {
+    BOOL enabled = FALSE;
+    return extension && SUCCEEDED(extension->get_IsEnabled(&enabled)) && enabled;
+}
+
+void TurnOnOrOff(ICoreWebView2BrowserExtension* extension, bool on) {
+    if (!extension || IsOn(extension) == on) return;
+    extension->Enable(on ? TRUE : FALSE,
                       Callback<ICoreWebView2BrowserExtensionEnableCompletedHandler>([](HRESULT result) -> HRESULT {
                           if (FAILED(result)) LogFailure(L"Turning an extension on or off", result);
-                          RefreshBitwarden();
+                          ExtensionsChanged();
                           return S_OK;
                       }).Get());
 }
 
-void AddExtension(const std::filesystem::path& folder, bool isBitwarden) {
+std::set<std::filesystem::path> g_giving; // the folders the profile is being given
+int g_given = 0;                          // goes up as each has been
+
+// Gives the profile the extension in a folder.
+void GiveToProfile(const std::filesystem::path& folder) {
     ICoreWebView2Profile7* const profile = g_app.extensions.profile.Get();
-    if (!profile) return;
-    profile->AddBrowserExtension(
+    if (!profile || !g_giving.insert(folder).second) return;
+    const HRESULT started = profile->AddBrowserExtension(
         folder.c_str(), Callback<ICoreWebView2ProfileAddBrowserExtensionCompletedHandler>(
-                            [isBitwarden, folder](HRESULT result, ICoreWebView2BrowserExtension* extension) -> HRESULT {
+                            [folder](HRESULT result, ICoreWebView2BrowserExtension* extension) -> HRESULT {
+                                g_giving.erase(folder);
+                                ++g_given;
                                 if (FAILED(result) || !extension) {
-                                    LogFailure(L"Adding an extension", FAILED(result) ? result : E_FAIL);
+                                    LogFailure(L"Adding the extension in " + folder.filename().native(),
+                                               FAILED(result) ? result : E_FAIL);
                                     return S_OK;
                                 }
                                 std::ofstream(folder / kGivenMark, std::ios::binary | std::ios::trunc);
-                                if (!g_app.extensions.profile) return S_OK; // the browser process went meanwhile
-                                if (isBitwarden) g_app.extensions.bitwarden = extension;
-                                else g_app.extensions.tabHelper = extension;
-                                RefreshBitwarden();
+                                // The profile is asked again, rather than `extension`: one that
+                                // was off before is off still, and that says it is on.
+                                LookAtExtensions();
                                 return S_OK;
                             })
                             .Get());
+    if (FAILED(started)) {
+        g_giving.erase(folder);
+        LogFailure(L"Adding the extension in " + folder.filename().native(), started);
+    }
 }
 
-// Gives the profile the extensions the settings ask for, and turns them on or off. A folder
-// the profile hasn't been given as it is now is given to it even if it has the extension.
-void SortOutProfile() {
-    ICoreWebView2Profile7* const profile = g_app.extensions.profile.Get();
-    if (!profile) return;
-    profile->GetBrowserExtensions(Callback<ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler>(
-                                      [](HRESULT result, ICoreWebView2BrowserExtensionList* list) -> HRESULT {
-                                          Extensions& extensions = g_app.extensions;
-                                          if (FAILED(result) || !list || !extensions.profile) return S_OK;
-                                          ComPtr<ICoreWebView2BrowserExtension> bitwarden, tabHelper;
-                                          UINT count = 0;
-                                          list->get_Count(&count);
-                                          for (UINT i = 0; i < count; ++i) {
-                                              ComPtr<ICoreWebView2BrowserExtension> extension;
-                                              if (FAILED(list->GetValueAtIndex(i, &extension)) || !extension) continue;
-                                              const auto id = ComString(extension.Get(), &ICoreWebView2BrowserExtension::get_Id);
-                                              if (id == FromUtf8(kBitwardenId)) bitwarden = extension;
-                                              if (id == FromUtf8(kTabHelperId)) tabHelper = extension;
-                                          }
-                                          extensions.bitwarden = bitwarden;
-                                          extensions.tabHelper = tabHelper;
+// Goes through what the profile has, by id: each extension installed gets what the profile
+// knows it by, a folder the profile hasn't been given as it is now is given to it, and one
+// that was removed there goes here as well.
+void SortOutProfile(const std::map<std::string, ComPtr<ICoreWebView2BrowserExtension>>& there) {
+    const std::filesystem::path dir = ExtensionsDir();
+    Extensions& extensions = g_app.extensions;
+    const auto handleOf = [&there](std::string_view id) {
+        const auto found = there.find(std::string(id));
+        return found == there.end() ? nullptr : found->second;
+    };
+    bool removed = false;
+    for (InstalledExtension& extension : extensions.installed) {
+        const std::filesystem::path folder = FolderOf(dir, extension.id);
+        extension.handle = handleOf(extension.id);
+        if (!GivenToProfile(folder)) {
+            GiveToProfile(folder);
+        } else if (!extension.handle) {
+            LogLine(L"The extension " + extension.name + L" was removed in the browser.");
+            RemoveFolder(dir, extension.id);
+            removed = true;
+        }
+    }
+    if (removed) ListInstalled();
 
-                                          const bool wanted = g_app.settings.bitwarden;
-                                          const std::filesystem::path dir = ExtensionsDir();
-                                          const std::filesystem::path bitwardenFolder = dir / kBitwardenFolder;
-                                          const std::filesystem::path tabHelperFolder = dir / kTabHelperFolder;
-                                          if (wanted && (!bitwarden || !GivenToProfile(bitwardenFolder)) &&
-                                              VersionIn(bitwardenFolder)) {
-                                              AddExtension(bitwardenFolder, true);
-                                          }
-                                          if (wanted && (!tabHelper || !GivenToProfile(tabHelperFolder))) {
-                                              AddExtension(tabHelperFolder, false);
-                                          }
-                                          SetEnabled(bitwarden.Get(), wanted);
-                                          SetEnabled(tabHelper.Get(), wanted);
-                                          RefreshBitwarden();
-                                          return S_OK;
-                                      })
-                                      .Get());
+    // The helper is there for the others' popups, and isn't needed without them.
+    extensions.tabHelper = handleOf(kTabHelperId);
+    const bool needed = !extensions.installed.empty();
+    const std::filesystem::path helperFolder = dir / kTabHelperFolder;
+    if (needed && (!extensions.tabHelper || !GivenToProfile(helperFolder))) GiveToProfile(helperFolder);
+    TurnOnOrOff(extensions.tabHelper.Get(), needed);
+
+    if (const InstalledExtension* const bitwarden = FindExtension(kBitwardenId)) {
+        TurnOnOrOff(bitwarden->handle.Get(), g_app.settings.bitwarden);
+    }
+    ExtensionsChanged();
 }
 
 } // namespace
 
+const InstalledExtension* FindExtension(std::string_view id) noexcept {
+    const auto found = std::ranges::find(g_app.extensions.installed, id, &InstalledExtension::id);
+    return found == g_app.extensions.installed.end() ? nullptr : &*found;
+}
+
+bool IsExtensionOn(const InstalledExtension& extension) noexcept {
+    return IsOn(extension.handle.Get());
+}
+
+bool IsExtensionOn(std::string_view id) noexcept {
+    const InstalledExtension* const extension = FindExtension(id);
+    return extension && IsExtensionOn(*extension);
+}
+
+bool TabHelperReady() noexcept {
+    return IsOn(g_app.extensions.tabHelper.Get());
+}
+
+std::wstring ExtensionUrl(std::string_view id, std::wstring_view page) {
+    return L"chrome-extension://" + FromUtf8(id) + L"/" + std::wstring(page);
+}
+
+std::wstring TabHelperUrl(std::wstring_view targetId) {
+    return ExtensionUrl(kTabHelperId, L"tab.html#") + std::wstring(targetId);
+}
+
+bool IsTabHelperPage(std::wstring_view url) {
+    return url.starts_with(ExtensionUrl(kTabHelperId, L""));
+}
+
 void StartExtensions() {
-    PutStagedVersionInPlace();
+    PutStagedVersionsInPlace();
     WriteTabHelper();
-    PutWindowsFixIn(ExtensionsDir() / kBitwardenFolder); // a folder from before the fix, or a newer fix
-    g_started = true;
-    if (g_app.settings.bitwarden) StartFetching();
+    // Into folders from before the fix, or with an older one.
+    for (const std::string& id : InstalledIds(ExtensionsDir())) PutWindowsFixIn(FolderOf(ExtensionsDir(), id));
+    ListInstalled();
+    if (!g_app.extensions.installed.empty()) StartFetching();
+    if (g_app.settings.bitwarden && !FindExtension(kBitwardenId)) FetchExtension(kBitwardenId);
 }
 
 void StopExtensions() {
-    CloseBitwardenPopup();
-    LetBrowserProcessGo();
-    g_fetcher.wanted = false;
+    CloseExtensionPopup();
     if (g_fetcher.thread) {
         {
             const std::scoped_lock lock(g_fetcher.mutex);
@@ -653,85 +758,66 @@ void StopExtensions() {
         ::CloseHandle(std::exchange(g_fetcher.thread, nullptr));
     }
     g_app.extensions = {};
+    FollowBitwarden(); // which has nothing to keep the browser process up for any more
 }
 
 void LoadExtensions(ICoreWebView2* webview) {
     if (g_app.extensions.profile || g_app.shutDown) return; // looked at already, in this browser process
     g_app.extensions.profile = ProfileOf(webview);
-    SortOutProfile();
-    KeepBrowserProcessUp();
+    LookAtExtensions();
+}
+
+void LookAtExtensions() {
+    ICoreWebView2Profile7* const profile = g_app.extensions.profile.Get();
+    if (!profile || g_app.shutDown) return;
+    profile->GetBrowserExtensions(Callback<ICoreWebView2ProfileGetBrowserExtensionsCompletedHandler>(
+                                      [given = g_given](HRESULT result, ICoreWebView2BrowserExtensionList* list) -> HRESULT {
+                                          if (FAILED(result) || !list || !g_app.extensions.profile) return S_OK;
+                                          if (given != g_given) { // one was given meanwhile, and may not be in this list
+                                              LookAtExtensions();
+                                              return S_OK;
+                                          }
+                                          std::map<std::string, ComPtr<ICoreWebView2BrowserExtension>> there;
+                                          UINT count = 0;
+                                          list->get_Count(&count);
+                                          for (UINT i = 0; i < count; ++i) {
+                                              ComPtr<ICoreWebView2BrowserExtension> extension;
+                                              if (FAILED(list->GetValueAtIndex(i, &extension)) || !extension) continue;
+                                              const auto id = ComString(extension.Get(), &ICoreWebView2BrowserExtension::get_Id);
+                                              if (id) there.emplace(ToUtf8(*id), extension);
+                                          }
+                                          SortOutProfile(there);
+                                          return S_OK;
+                                      })
+                                      .Get());
 }
 
 void ForgetExtensions() {
-    CloseBitwardenPopup();
-    LetBrowserProcessGo(); // its webview went with the process
+    CloseExtensionPopup();
+    g_giving.clear();
     g_app.extensions.profile.Reset();
-    g_app.extensions.bitwarden.Reset();
     g_app.extensions.tabHelper.Reset();
-    RefreshBitwarden();
+    for (InstalledExtension& extension : g_app.extensions.installed) extension.handle.Reset();
+    ExtensionsChanged(); // the webview that kept the process up went with it, too
 }
 
 void FollowExtensionSettings() {
     // Every change of setting comes here, a glow slider's each step of the way.
     static std::optional<bool> followed;
-    if (followed == g_app.settings.bitwarden) return;
-    followed = g_app.settings.bitwarden;
-    // Not before StartExtensions: the settings are read, and followed, before it runs.
-    if (g_app.settings.bitwarden && g_started) StartFetching();
-    else g_fetcher.wanted = false;
-    if (g_app.settings.bitwarden) KeepBrowserProcessUp();
-    else LetBrowserProcessGo();
-    SortOutProfile();
-    RefreshBitwarden(); // which closes the popup if Bitwarden is off
+    if (std::exchange(followed, g_app.settings.bitwarden) == g_app.settings.bitwarden) return;
+    // Not before StartExtensions, which does what the settings read first ask for.
+    if (!g_app.extensions.profile) return;
+    if (g_app.settings.bitwarden && !FindExtension(kBitwardenId)) FetchExtension(kBitwardenId);
+    LookAtExtensions();
 }
 
 bool OnExtensionsMessage(UINT msg) {
-    if (msg == 0 || msg != InstalledMessage()) return false;
-    if (!g_app.shutDown) SortOutProfile();
+    if (msg == 0 || msg != FetchedMessage()) return false;
+    if (!g_app.shutDown) {
+        ListInstalled();
+        LookAtExtensions();
+    }
     return true;
-}
-
-bool BitwardenReady() noexcept {
-    const Extensions& extensions = g_app.extensions;
-    BOOL enabled = FALSE;
-    return g_app.settings.bitwarden && extensions.bitwarden &&
-           SUCCEEDED(extensions.bitwarden->get_IsEnabled(&enabled)) && enabled;
-}
-
-bool TabHelperReady() noexcept {
-    const Extensions& extensions = g_app.extensions;
-    BOOL enabled = FALSE;
-    return extensions.tabHelper && SUCCEEDED(extensions.tabHelper->get_IsEnabled(&enabled)) && enabled;
-}
-
-void RefreshBitwarden() {
-    if (BitwardenReady() && !g_app.extensions.bitwardenIcon) g_app.extensions.bitwardenIcon = LoadBitwardenIcon();
-    if (!BitwardenReady()) CloseBitwardenPopup();
-    RefreshBitwardenButtons();
-}
-
-std::wstring BitwardenPopupUrl(std::optional<int> tabId) {
-    // uilocation=popup says it is the toolbar's popup, which Bitwarden closes after filling.
-    std::wstring url = L"chrome-extension://" + FromUtf8(kBitwardenId) + L"/popup/index.html?uilocation=popup";
-    if (tabId) url += L"#/tabs/vault?senderTabId=" + std::to_wstring(*tabId);
-    return url;
-}
-
-bool IsBitwardenUnlockPopout(std::wstring_view url) {
-    // As Bitwarden's own code names it: popup/index.html?uilocation=popout&singleActionPopout=auth_unlockExtension
-    const std::wstring page = L"chrome-extension://" + FromUtf8(kBitwardenId) + L"/popup/index.html?";
-    const std::wstring_view query = url.substr(0, url.find(L'#'));
-    return query.starts_with(page) && query.contains(L"uilocation=popout") &&
-           query.contains(L"singleActionPopout=auth_unlockExtension");
-}
-
-std::wstring TabHelperUrl(std::wstring_view targetId) {
-    return L"chrome-extension://" + FromUtf8(kTabHelperId) + L"/tab.html#" + std::wstring(targetId);
-}
-
-bool IsTabHelperPage(std::wstring_view url) {
-    const std::wstring prefix = L"chrome-extension://" + FromUtf8(kTabHelperId) + L"/";
-    return url.starts_with(prefix);
 }
 
 } // namespace exodium

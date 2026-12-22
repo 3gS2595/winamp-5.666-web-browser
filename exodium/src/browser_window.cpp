@@ -376,9 +376,9 @@ void RegisterWindowClasses() {
     // The downloads button and panel paint all of themselves too.
     RegisterWindowClass(kDownloadsButtonClass, DownloadsButtonProc, nullptr);
     RegisterWindowClass(kDownloadsPanelClass, DownloadsPanelProc, nullptr);
-    // And Bitwarden's button, and the window round its popup.
-    RegisterWindowClass(kBitwardenButtonClass, BitwardenButtonProc, nullptr);
-    RegisterWindowClass(kBitwardenPopupClass, BitwardenPopupProc, nullptr);
+    // And the extensions' buttons, and the window round a popup of theirs.
+    RegisterWindowClass(kExtensionButtonClass, ExtensionButtonProc, nullptr);
+    RegisterWindowClass(kExtensionPopupClass, ExtensionPopupProc, nullptr);
     // And the strip along the top of docked DevTools, and the splitter beside them.
     RegisterWindowClass(kDevToolsBarClass, DevToolsBarProc, nullptr);
     RegisterWindowClass(kDevToolsSplitterClass, DevToolsSplitterProc, nullptr);
@@ -387,7 +387,7 @@ void RegisterWindowClasses() {
 void UnregisterWindowClasses() {
     for (const wchar_t* name :
          {kClientClass, kFullscreenClass, kTabGhostClass, kOrnamentClass, kDownloadsButtonClass, kDownloadsPanelClass,
-          kBitwardenButtonClass, kBitwardenPopupClass, kDevToolsBarClass, kDevToolsSplitterClass}) {
+          kExtensionButtonClass, kExtensionPopupClass, kDevToolsBarClass, kDevToolsSplitterClass}) {
         ::UnregisterClassW(name, g_app.instance);
     }
 }
@@ -590,7 +590,7 @@ void CloseBrowserWindow(BrowserWindow& win) {
     win.editDirty = false; // whatever was being typed belonged to a tab that is gone
     HideSuggestions(win);
     CloseDownloadsPanel(win);
-    CloseBitwardenPopupOf(win);
+    CloseExtensionPopupOf(win);
     ::ShowWindow(win.frame, SW_HIDE);
 
     if (win.closing) {
@@ -613,7 +613,7 @@ void DestroyBrowserWindow(BrowserWindow& win) {
     // Claude's window comes and goes with its tabs, many times a day: the next one opens
     // where this one was.
     if (win.forClaude && win.frame) g_app.claudeWindowPlace = NormalPlace(win);
-    CloseBitwardenPopupOf(win); // the frame owns it, and would take it along unasked
+    CloseExtensionPopupOf(win); // the frame owns it, and would take it along unasked
 
     // A maximized or minimized window is remembered at the size it goes back to.
     WINDOWPLACEMENT placement{.length = sizeof(placement)};
@@ -637,6 +637,7 @@ void DestroyBrowserWindow(BrowserWindow& win) {
     win.discardedTabs.clear();
     win.downloads = {}; // its button and panel go with the client, and nothing is to reach them on the way
     win.devtools = {};  // as do the DevTools' strip and splitter
+    win.extensionButtons.clear();
     // The tabs' tips are a window of their own, which the frame owns; it goes before its tabs' buttons do.
     if (win.tabTips) ::DestroyWindow(std::exchange(win.tabTips, nullptr));
     if (win.client) ::DestroyWindow(win.client); // and with it every control
@@ -665,7 +666,7 @@ void ShutDownBrowser() {
     StopGlow(); // before Winamp's windows start to go, which it would follow
     StopRaisingDockedWindows();
     StopWatchingClaudeSessions();
-    StopExtensions(); // Bitwarden's popup goes with it
+    StopExtensions(); // an extension's popup goes with it
     // Before the webviews go: nothing a download says after this is listened for.
     StopFollowingDownloads();
     SaveHistoryNow();
@@ -788,7 +789,7 @@ bool HandleGlobalShortcut(BrowserWindow* win, WPARAM key, Modifiers mods) {
         return true;
     }
     // Bitwarden's own shortcut in Chrome. Without Bitwarden it is the page's.
-    if (mods == kCtrlShift && key == 'Y' && ToggleBitwardenPopup(*win)) return true;
+    if (IsBitwardenKey(key, mods) && ToggleExtensionPopup(*win, kBitwardenId)) return true;
     if ((mods == kCtrlShift && key == 'W') || (mods == kAlt && key == VK_F4)) {
         CloseBrowserWindow(*win);
         return true;

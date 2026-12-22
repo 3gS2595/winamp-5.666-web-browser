@@ -70,6 +70,7 @@
     <ClInclude Include="src\devtools_layout.h" />
     <ClInclude Include="src\download_status.h" />
     <ClInclude Include="src\embed_frame.h" />
+    <ClInclude Include="src\extension_manifest.h" />
     <ClInclude Include="src\extension_package.h" />
     <ClInclude Include="src\gdiplus_headers.h" />
     <ClInclude Include="src\glow_shape.h" />
@@ -96,7 +97,7 @@
   <ItemGroup>
     <ClCompile Include="src\address_bar.cpp" />
     <ClCompile Include="src\back_forward.cpp" />
-    <ClCompile Include="src\bitwarden_popup.cpp" />
+    <ClCompile Include="src\bitwarden.cpp" />
     <ClCompile Include="src\bookmarks.cpp" />
     <ClCompile Include="src\bookmarks_page.cpp" />
     <ClCompile Include="src\bookmarks_ui.cpp" />
@@ -110,7 +111,9 @@
     <ClCompile Include="src\downloads_panel.cpp" />
     <ClCompile Include="src\drawing.cpp" />
     <ClCompile Include="src\embed_frame.cpp" />
+    <ClCompile Include="src\extension_manifest.cpp" />
     <ClCompile Include="src\extension_package.cpp" />
+    <ClCompile Include="src\extension_popup.cpp" />
     <ClCompile Include="src\extensions.cpp" />
     <ClCompile Include="src\frame.cpp" />
     <ClCompile Include="src\library_frame.cpp" />

@@ -48,14 +48,14 @@ void ShowControl(HWND control, bool show) noexcept {
     if (control) ::ShowWindow(control, show ? SW_SHOWNA : SW_HIDE);
 }
 
-// Lays out the buttons at the toolbar's right end. Two of them come and go: Bitwarden's,
-// while it is there, at the very end, and the downloads button, while there are downloads,
-// left of it. The star that bookmarks the page in view is always there, left of both.
+// Lays out the buttons at the toolbar's right end. Some of them come and go: the extensions',
+// at the very end, and the downloads button, while there are downloads, left of them. The
+// star that bookmarks the page in view is always there, left of them all.
 // Left of the star, and right up against the address bar, is the page's zoom while that is
 // anything but 100%: −, the percentage and +. A window too narrow for them and the address
 // bar both, which begins at `left`, goes without them. Says where the address bar has to end.
 int LayoutToolbarEnd(BrowserWindow& win, int left, int top, int height) {
-    int right = LayoutBitwardenButton(win, ClientRectOf(win.client).right - kMargin, top, height);
+    int right = LayoutExtensionButtons(win, left, ClientRectOf(win.client).right - kMargin, top, height);
     right = LayoutDownloads(win, right, top, height);
     ::MoveWindow(win.bookmarkButton, right - kBookmarkButtonWidth, top, kBookmarkButtonWidth, height, TRUE);
     right -= kBookmarkButtonWidth + kButtonGap;
@@ -106,9 +106,9 @@ void CreateControls(BrowserWindow& win) {
     win.zoomInButton = CreateButton(win, kGlyphZoomIn, kIdZoomIn, 0);
     win.bookmarkButton = CreateButton(win, kGlyphBookmark, kIdBookmark);
     CreateDownloadsControls(win);
-    CreateBitwardenButton(win);
     CreateTabTips(win);
-    CreateDevToolsControls(win); // after the tips, which its buttons have too
+    CreateExtensionButtons(win); // after the tips, which they have too
+    CreateDevToolsControls(win); // as do its buttons
 }
 
 RECT WebViewBounds(const BrowserWindow& win) {
@@ -308,7 +308,7 @@ void SetToolbarControlsVisible(BrowserWindow& win, bool visible) {
         ShowControl(control, visible);
     }
     ShowDownloadsButton(win, visible);
-    ShowBitwardenButton(win, visible);
+    ShowExtensionButtons(win, visible);
     if (!visible) {
         HideSuggestions(win);
         HideDevTools(win); // they come back with the page, when the window is laid out again

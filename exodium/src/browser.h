@@ -48,7 +48,7 @@ enum ControlId : int {
     kIdReload = 1005,
     kIdCloseTab = 1006,
     kIdDownloads = 1007,
-    kIdBitwarden = 1008,
+    kIdExtensionButton = 1008, // each extension's button; see extension_popup.cpp
     kIdBookmark = 1009, // the star at the address bar's right end
     // The page's zoom, left of the star while it is anything but 100%: the percentage, between
     // the button that makes the page smaller and the one that makes it larger.
@@ -121,9 +121,9 @@ inline constexpr wchar_t kOrnamentClass[] = L"ExodiumOrnament";     // the ironw
 // The downloads button on the toolbar, while there are downloads, and the list it opens.
 inline constexpr wchar_t kDownloadsButtonClass[] = L"ExodiumDownloadsButton";
 inline constexpr wchar_t kDownloadsPanelClass[] = L"ExodiumDownloads";
-// Bitwarden's button on the toolbar, and the popup it opens.
-inline constexpr wchar_t kBitwardenButtonClass[] = L"ExodiumBitwardenButton";
-inline constexpr wchar_t kBitwardenPopupClass[] = L"ExodiumBitwarden";
+// An extension's button on the toolbar, and the popup it opens.
+inline constexpr wchar_t kExtensionButtonClass[] = L"ExodiumExtensionButton";
+inline constexpr wchar_t kExtensionPopupClass[] = L"ExodiumExtensionPopup";
 // The strip along the top of the DevTools docked in a window, and the bar between them and
 // the page that sizes them.
 inline constexpr wchar_t kDevToolsBarClass[] = L"ExodiumDevToolsBar";
@@ -137,11 +137,12 @@ inline constexpr wchar_t kClaudeProfile[] = L"Claude";
 // none of the user's extensions are in them.
 inline constexpr wchar_t kDevToolsProfile[] = L"DevTools";
 
-// The extensions in the user's profile (extensions.cpp): Bitwarden, as the Chrome Web Store
-// knows it, and Exodium's own helper for its popup.
+// Two extensions Exodium knows by their ids: Bitwarden, as the Chrome Web Store has it, which
+// needs more of Exodium than others do (bitwarden.cpp), and Exodium's own helper for the
+// extensions' popups (extensions.cpp).
 inline constexpr char kBitwardenId[] = "nngceckbapebfimnlniiiahkandclblb";
 inline constexpr char kTabHelperId[] = "koaopjcjkmmaliakphhcgokicjebieef";
-inline constexpr int kBitwardenIconSize = 16; // on its toolbar button
+inline constexpr int kExtensionIconSize = 16; // on an extension's toolbar button
 
 // Glyphs on the toolbar buttons.
 inline constexpr wchar_t kGlyphBack[] = L"\u2190";       // leftwards arrow
@@ -414,6 +415,12 @@ struct Ornaments {
     std::optional<OutsideDrag> outside;
 };
 
+// An extension's button on a window's toolbar; see extension_popup.cpp.
+struct ExtensionButton {
+    std::string id; // the extension's
+    HWND window = nullptr;
+};
+
 struct BrowserWindow {
     HWND frame = nullptr;  // Winamp's embed frame: top-level, unless a skin has docked it
     HWND client = nullptr; // our window inside it, and the parent of every control below
@@ -466,8 +473,9 @@ struct BrowserWindow {
 
     DownloadsUi downloads;
     DevToolsUi devtools;
-    HWND bitwardenButton = nullptr; // on the toolbar, while Bitwarden is there to be used
-    bool bitwardenButtonPressed = false;
+    // On the toolbar, one for each extension that is on and has a popup, left to right.
+    std::vector<ExtensionButton> extensionButtons;
+    HWND extensionButtonPressed = nullptr; // the one the mouse went down on and has yet to let go of
 
     std::vector<Tab> tabs;
     int active = -1;
@@ -517,13 +525,22 @@ struct CloseButtonMouse {
 
 // ---- extensions (extensions.cpp) ----
 
-// The user's profile's extensions, as WebView2 has them, once a webview of the profile is
-// up in the browser process there is now.
+struct InstalledExtension {
+    std::string id;
+    std::wstring name;
+    std::wstring version;
+    // Pages of its own, as they come after its address; empty for one it doesn't have.
+    std::wstring popup;       // what its toolbar button opens
+    std::wstring optionsPage; // its settings
+    UniqueIcon icon;          // for its toolbar button; none if its picture couldn't be read
+    // As the profile knows it, once it has been given it and looked at.
+    ComPtr<ICoreWebView2BrowserExtension> handle;
+};
 struct Extensions {
+    // The user's, once a webview of it is up in the browser process there is now.
     ComPtr<ICoreWebView2Profile7> profile;
-    ComPtr<ICoreWebView2BrowserExtension> bitwarden;
+    std::vector<InstalledExtension> installed; // by name
     ComPtr<ICoreWebView2BrowserExtension> tabHelper;
-    UniqueIcon bitwardenIcon; // its picture, for its toolbar button
 };
 
 // ---- everything ----
@@ -1290,58 +1307,76 @@ LRESULT CALLBACK DevToolsSplitterProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
 // ---- extensions in the user's profile (extensions.cpp) ----
 
-// At start-up, before the browser process: puts a version of Bitwarden fetched last time in
-// its place, and starts looking for newer ones in the Chrome Web Store.
+// At start-up, before the browser process: puts the versions of extensions fetched last time
+// in their place, and starts looking for newer ones in the Chrome Web Store.
 void StartExtensions();
 // Stops looking, as Winamp exits.
 void StopExtensions();
-// A webview of the user's profile is up: the profile is given the extensions the settings
-// ask for, once in each browser process. While Bitwarden is on, that process is then kept
-// up until Winamp exits, so that an unlocked vault stays unlocked with every window closed.
+// A webview of the user's profile is up: the profile is given the extensions it doesn't have
+// yet, once in each browser process.
 void LoadExtensions(ICoreWebView2* webview);
+// Looks at what the profile has now: an extension can be removed on the Chrome Web Store's
+// own page, which says nothing of it to Exodium.
+void LookAtExtensions();
 // The browser process has died, and the profile and its extensions with it.
 void ForgetExtensions();
 // Bitwarden was turned on or off in the settings.
 void FollowExtensionSettings();
-// For Winamp's main window, which hears when Bitwarden's first version is in place:
-// whether `msg` was that.
+// For Winamp's main window, which hears when an extension has been fetched: whether `msg`
+// was that.
 bool OnExtensionsMessage(UINT msg);
-// Whether Bitwarden is on, in the profile and running: its button shows.
-[[nodiscard]] bool BitwardenReady() noexcept;
+// An installed extension, until what is installed next changes.
+[[nodiscard]] const InstalledExtension* FindExtension(std::string_view id) noexcept;
+// Whether an extension is in the profile, and running there.
+[[nodiscard]] bool IsExtensionOn(const InstalledExtension& extension) noexcept;
+[[nodiscard]] bool IsExtensionOn(std::string_view id) noexcept;
 [[nodiscard]] bool TabHelperReady() noexcept;
-// Bitwarden's state changed: its picture is loaded, and every window's button follows.
-void RefreshBitwarden();
-// Bitwarden's popup page, for the tab Bitwarden knows by `tabId`, if it is for one.
-[[nodiscard]] std::wstring BitwardenPopupUrl(std::optional<int> tabId);
-// Whether a window asked for is the one Bitwarden opens for unlocking the vault, as from
-// the "Unlock account" in its menu in a page.
-[[nodiscard]] bool IsBitwardenUnlockPopout(std::wstring_view url);
-// The helper's page that tells the popup the number of the tab with this DevTools target id.
+// The address of a page of an extension's.
+[[nodiscard]] std::wstring ExtensionUrl(std::string_view id, std::wstring_view page);
+// The helper's page that tells a popup the number of the tab with this DevTools target id.
 [[nodiscard]] std::wstring TabHelperUrl(std::wstring_view targetId);
 [[nodiscard]] bool IsTabHelperPage(std::wstring_view url);
 
-// ---- Bitwarden's button and popup (bitwarden_popup.cpp) ----
+// ---- the extensions' buttons and popups (extension_popup.cpp) ----
 
-void CreateBitwardenButton(BrowserWindow& win);
-// Puts the button at `right`, the end of the toolbar, if the window shows one. Says where
-// the rest of the toolbar has to end.
-[[nodiscard]] int LayoutBitwardenButton(BrowserWindow& win, int right, int top, int height);
-// The button goes with the rest of the toolbar while a page is fullscreen.
-void ShowBitwardenButton(BrowserWindow& win, bool visible);
-// Every window's button comes or goes with Bitwarden, and is drawn again.
-void RefreshBitwardenButtons();
-// Opens the popup under the window's button, or closes it if it is open there. False if
-// there is no Bitwarden to open.
-bool ToggleBitwardenPopup(BrowserWindow& win);
-// Opens the popup under the window's button to unlock the vault, in place of the window
-// Bitwarden asked for, and closes it again once the vault is unlocked. False if there is
-// no popup to open there.
-bool OpenBitwardenPopupToUnlock(BrowserWindow& win);
+void CreateExtensionButtons(BrowserWindow& win);
+// Puts the buttons at `right`, the end of the toolbar, as many as leave room for the rest of
+// it, which begins at `left`. Says where that has to end.
+[[nodiscard]] int LayoutExtensionButtons(BrowserWindow& win, int left, int right, int top, int height);
+// The buttons go with the rest of the toolbar while a page is fullscreen.
+void ShowExtensionButtons(BrowserWindow& win, bool visible);
+// Every window's buttons come and go with the extensions, and are drawn again.
+void RefreshExtensionButtons();
+// What a button says when the mouse rests on it: its extension's name. Nothing for a window
+// that isn't one of the buttons.
+[[nodiscard]] std::wstring_view ExtensionButtonTip(const BrowserWindow& win, HWND button) noexcept;
+// Told each address a popup's page goes on to. True has the popup closed, and the page in
+// view gets the keyboard back.
+using PopupWatcher = std::function<bool(std::wstring_view url)>;
+// Opens an extension's popup under its button in the window, or closes it if it is open
+// there. False if there is no popup to open.
+bool ToggleExtensionPopup(BrowserWindow& win, std::string_view id);
+// Opens it, or has the one that is open there watched. False if there is none to open.
+bool OpenExtensionPopup(BrowserWindow& win, std::string_view id, PopupWatcher watcher);
 // Closes the popup, wherever it is. `refocus`: the page in view has the keyboard back.
-void CloseBitwardenPopup(bool refocus = false);
+void CloseExtensionPopup(bool refocus = false);
 // Closes it if it is the window's, which is closing.
-void CloseBitwardenPopupOf(const BrowserWindow& win);
-LRESULT CALLBACK BitwardenButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-LRESULT CALLBACK BitwardenPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+void CloseExtensionPopupOf(const BrowserWindow& win);
+LRESULT CALLBACK ExtensionButtonProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+LRESULT CALLBACK ExtensionPopupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+// ---- what Bitwarden needs besides (bitwarden.cpp) ----
+
+// Bitwarden was turned on or off, came or went. While it is on, the browser process is kept
+// up until Winamp exits, so that an unlocked vault stays unlocked with every window closed.
+void FollowBitwarden();
+// Its own shortcut for its popup in Chrome, Ctrl+Shift+Y.
+[[nodiscard]] bool IsBitwardenKey(WPARAM key, Modifiers mods) noexcept;
+// Whether a window asked for is the one Bitwarden opens for unlocking the vault, as from
+// the "Unlock account" in its menu in a page.
+[[nodiscard]] bool IsBitwardenUnlockPopout(std::wstring_view url);
+// Opens its popup to unlock the vault, in place of the window it asked for, and closes it
+// again once the vault is unlocked. False if there is no popup to open there.
+bool OpenBitwardenPopupToUnlock(BrowserWindow& win);
 
 } // namespace exodium

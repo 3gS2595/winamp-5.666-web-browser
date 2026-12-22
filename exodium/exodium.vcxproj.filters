@@ -33,6 +33,9 @@
     <ClInclude Include="src\embed_frame.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\extension_manifest.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\extension_package.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -134,7 +137,7 @@
     <ClCompile Include="src\embed_frame.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="src\bitwarden_popup.cpp">
+    <ClCompile Include="src\bitwarden.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\bookmarks.cpp">
@@ -158,7 +161,13 @@
     <ClCompile Include="src\tab_menu.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\extension_manifest.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\extension_package.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\extension_popup.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\extensions.cpp">

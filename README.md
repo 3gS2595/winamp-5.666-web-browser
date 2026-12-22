@@ -1176,7 +1176,8 @@ while you work: its windows don't come up in front of yours or take the keyboard
 yours can't get in the way of its drags. `-OnScreen` runs it where it can be watched.
 Every test script here does: each starts itself again through `tools\own-desktop.ps1`,
 which makes the desktop, passes on what the run prints, and ends a scratch Winamp left
-behind by a run that was stopped.
+behind by a run that was stopped. What they share otherwise is in `tools\test-common.ps1`:
+the scratch copy, starting and closing it, and working its windows and the browser's.
 
 Picking up where it left off has a test of its own, which runs Winamp four times in a
 scratch copy of its own, on a desktop of its own as the smoke test does, beside it if need
@@ -1195,7 +1196,8 @@ splitter and its limits, a tab's own DevTools coming and going with the tab, a t
 out with them, *Inspect* in a page's menu on a scrolled page, a private window's, what
 `winamp.ini` keeps, and Winamp closing with them open. What the DevTools themselves show
 (the page they are connected to, the tool in view, the element selected) is asked of their
-page over the port. `-ShotDir` saves pictures of the window with them on each side.
+page over the port. Pictures of the window with them on each side go in the scratch
+folder's `shots`.
 
 ```
 powershell -ExecutionPolicy Bypass -File tools\devtools-test.ps1
@@ -1224,6 +1226,7 @@ tools\smoke-test.ps1      the smoke test
 tools\session-test.ps1    the test of the windows and tabs coming back as Winamp starts
 tools\devtools-test.ps1   the test of the DevTools docked in the window
 tools\own-desktop.ps1     runs a test script on a desktop of its own, out of sight; the test scripts start themselves through it
+tools\test-common.ps1     what the test scripts share, which each reads in
 tools\register-browser.ps1  registers Exodium with Windows as a browser, and puts it in the Start menu
 tools\make-icon.ps1       draws exodium_open.exe's icon
 tools\cut-corner-skin.py  cuts a skin for the corner ornaments out of an image AI's picture of the four corners

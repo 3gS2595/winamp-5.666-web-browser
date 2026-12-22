@@ -65,20 +65,10 @@ if (-not $OnScreen -and -not $OnOwnDesktop) {
     exit $LASTEXITCODE
 }
 
-if (-not (Test-Path "$wa\winamp.exe")) {
-    "Copying $WinampDir to $ScratchDir ..."
-    # Left out: the browser's data, and gen_llama (plays a sound at start-up), gen_tray,
-    # gen_hotkeys, gen_crasher (Nullsoft's crash reporter, which spins on a crash) and
-    # gen_screen_layouts (moves Winamp's windows when the screen isn't the one it kept them for).
-    $skipDirs = (Join-Path $WinampDir "Plugins\exodium_data"), (Join-Path $WinampDir "wv2_userdata")
-    robocopy $WinampDir $wa /E /XD $skipDirs /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll gen_screen_layouts.dll "gen_browser.dll*" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-    robocopy $SettingsDir $ini /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-    Set-Content -Path "$wa\paths.ini" -Value "[Winamp]`r`ninidir=$ini" -Encoding ascii
-}
-Copy-Item $PluginPath "$wa\Plugins\gen_browser.dll" -Force
-$loader = Join-Path (Split-Path -Parent $PluginPath) "WebView2Loader.dll"
-if (Test-Path $loader) { Copy-Item $loader "$wa\Plugins\WebView2Loader.dll" -Force }
-Copy-Item (Join-Path (Split-Path -Parent $PluginPath) "exodium_open.exe") "$wa\Plugins\exodium_open.exe" -Force
+. "$PSScriptRoot\test-common.ps1"
+
+if (-not (Test-Path "$wa\winamp.exe")) { CopyWinamp; CopySettings }
+PutBrowserIn
 # The input plug-in that plays the pages' sound to the visualizers, and a visualization
 # plug-in of the test's own that writes down what reaches them (tests\vis_probe). Without
 # them beside the plugin under test, as for an old build, that part is skipped.
@@ -111,81 +101,9 @@ $env:EXODIUM_START_MENU_FOLDER = $startMenu
 
 Add-Type -AssemblyName System.Windows.Forms
 
-# Every run starts from the same modest window place, kept in the scratch winamp.ini.
-$iniText = [System.IO.File]::ReadAllText("$ini\winamp.ini")
-$iniText = [regex]::Replace($iniText, '(?ms)^\[EmbedWndExample\]\r?\n.*?(?=^\[|\z)', "[EmbedWndExample]`r`nxpos=100`r`nypos=90`r`nwidth=900`r`nheight=638`r`n")
-$iniText = [regex]::Replace($iniText, '(?ms)^\[Exodium\]\r?\n.*?(?=^\[|\z)', "")  # no debugging port, to begin with
+ResetBrowserSettings  # no debugging port, to begin with
 # The probe is the visualization plug-in, started whenever Winamp plays.
-foreach ($pair in @(@("visplugin_name", "vis_probe.dll"), @("visplugin_num", "0"), @("visplugin_autoexec", "1"))) {
-    $line = "$($pair[0])=$($pair[1])"
-    if ($iniText -match "(?m)^$($pair[0])=") { $iniText = [regex]::Replace($iniText, "(?m)^$($pair[0])=.*$", $line) }
-    else { $iniText = [regex]::Replace($iniText, '(?m)^\[Winamp\]\r?$', "[Winamp]`r`n$line") }
-}
-[System.IO.File]::WriteAllText("$ini\winamp.ini", $iniText)
-
-Add-Type @"
-using System;
-using System.Text;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-public static class W {
-    public delegate bool EnumProc(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
-    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
-    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")] public static extern IntPtr SendMessageSb(IntPtr h, uint m, IntPtr w, StringBuilder l);
-    [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr SendMessageP(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
-    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
-    [StructLayout(LayoutKind.Sequential)] public struct WINDOWPLACEMENT { public int length, flags, showCmd; public POINT min, max; public RECT normal; }
-    [DllImport("user32.dll")] public static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT p);
-    [DllImport("user32.dll")] public static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT p);
-    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
-    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
-    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
-    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] public static extern int GetWindowLong(IntPtr h, int index);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern bool WritePrivateProfileString(string section, string key, string value, string file);
-    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool on);
-    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] public static extern bool GetKeyboardState(byte[] state);
-    [DllImport("user32.dll")] public static extern bool SetKeyboardState(byte[] state);
-    [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize, flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
-    [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
-    // The window with the keyboard on the thread that `h` belongs to.
-    public static IntPtr Focus(IntPtr h) {
-        uint pid; var info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
-        GetGUIThreadInfo(GetWindowThreadProcessId(h, out pid), ref info);
-        return info.hwndFocus;
-    }
-    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-    public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
-    public static string Title(IntPtr h) { var s = new StringBuilder(1024); GetWindowText(h, s, 1024); return s.ToString(); }
-    public static string Text(IntPtr h) { var s = new StringBuilder(4096); SendMessageSb(h, 0x000D, (IntPtr)4096, s); return s.ToString(); }
-    public static List<IntPtr> TopLevel(uint pid) {
-        var list = new List<IntPtr>();
-        EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) list.Add(h); return true; }, IntPtr.Zero);
-        return list;
-    }
-    public static List<IntPtr> Children(IntPtr parent) {
-        var list = new List<IntPtr>();
-        EnumChildWindows(parent, (h, l) => { list.Add(h); return true; }, IntPtr.Zero);
-        return list;
-    }
-}
-"@
+WriteIni "$ini\winamp.ini" "Winamp" @{ visplugin_name = "vis_probe.dll"; visplugin_num = 0; visplugin_autoexec = 1 }
 
 # Winamp's list views take pointers into Winamp, which is a 32-bit program, so a message to
 # one carries its structures written into Winamp's memory.
@@ -253,48 +171,7 @@ public static class Remote32 {
 }
 "@
 
-[void][W]::SetProcessDPIAware()  # so that the coordinates seen here are the real ones
-$script:failures = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { "  PASS  $what" } else { $script:failures++; "  FAIL  $what" }
-}
-function WaitFor([scriptblock]$cond, [int]$seconds = 30) {
-    $until = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $until) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 250 }
-    return $false
-}
-function LParam([int]$x, [int]$y) { [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF)) }
-
-# Our frames: Winamp's embed frames that hold an ExodiumClient.
-function Frames($procId) {
-    @([W]::TopLevel($procId) | Where-Object { [W]::Class($_) -eq "Winamp Gen" -and (ClientOf $_) -ne [IntPtr]::Zero })
-}
-function ClientOf($frame) {
-    foreach ($c in [W]::Children($frame)) { if ([W]::Class($c) -eq "ExodiumClient") { return $c } }
-    return [IntPtr]::Zero
-}
-function Control($client, [int]$id) {
-    foreach ($c in [W]::Children($client)) { if ([W]::GetParent($c) -eq $client -and [W]::GetDlgCtrlID($c) -eq $id) { return $c } }
-    return [IntPtr]::Zero
-}
-$TabBase = 0x8000 + 43
-function TabButtons($client) {
-    @([W]::Children($client) | Where-Object { [W]::GetParent($_) -eq $client -and [W]::GetDlgCtrlID($_) -ge $TabBase -and [W]::GetDlgCtrlID($_) -lt ($TabBase + 4096) } | Sort-Object { [W]::GetDlgCtrlID($_) })
-}
-function TabTexts($client) {
-    @(TabButtons $client | ForEach-Object { [W]::Text($_) })
-}
-function TabByText($client, [string]$text) {
-    @(TabButtons $client | Where-Object { [W]::Text($_) -eq $text })[0]
-}
-# Clicks a tab, with Ctrl or Shift held if $keys says so. The keys go in the message, which
-# is where the plugin reads them from.
-$MK_SHIFT = 0x4; $MK_CONTROL = 0x8
-function ClickTab($button, [int]$keys = 0) {
-    [void][W]::PostMessage($button, 0x0201, [IntPtr](1 -bor $keys), (LParam 10 10))  # WM_LBUTTONDOWN
-    [void][W]::PostMessage($button, 0x0202, [IntPtr]$keys, (LParam 10 10))          # WM_LBUTTONUP
-    Start-Sleep -Milliseconds 300
-}
+$MK_SHIFT = 0x4; $MK_CONTROL = 0x8  # held with a click on a tab
 # The middle of a tab's close button, inside its button: the square tab_parts.cpp puts 4
 # pixels in from the right end, inside a border of a pixel all round.
 function CloseButtonPoint($button) {
@@ -318,30 +195,6 @@ function DragTab($button, [int]$toX, [int]$toY) {
     [void][W]::PostMessage($button, 0x0202, [IntPtr]0, (LParam $x $y))
     Start-Sleep -Milliseconds 500
 }
-# Runs $action with keys held, as far as the browser's thread can tell: this thread shares
-# that thread's keyboard state for the while, which is where GetKeyState reads them, and the
-# real keyboard is left alone. What $action sends must be sent, not posted, to be read in time.
-function WithKeys($window, [int[]]$keys, [scriptblock]$action) {
-    $owner = [uint32]0
-    $thread = [W]::GetWindowThreadProcessId($window, [ref]$owner)
-    $me = [W]::GetCurrentThreadId()
-    [void][W]::AttachThreadInput($me, $thread, $true)
-    try {
-        $saved = New-Object byte[] 256
-        [void][W]::GetKeyboardState($saved)
-        $held = [byte[]]$saved.Clone()
-        # Exactly the keys asked for are held. A modifier the shared state has down without
-        # being asked, as Alt can be when the real keyboard's state leaks into it (AltSnap
-        # works with Alt held), would turn Ctrl+N into Ctrl+Alt+N.
-        foreach ($modifier in 0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5) { $held[$modifier] = 0 }
-        foreach ($key in $keys) { $held[$key] = 0x80 }
-        [void][W]::SetKeyboardState($held)
-        try { & $action } finally { [void][W]::SetKeyboardState($saved) }
-    } finally {
-        [void][W]::AttachThreadInput($me, $thread, $false)
-    }
-}
-$VK_SHIFT = 0x10; $VK_CONTROL = 0x11
 # Ctrl+N pressed in a window. The key is posted, as a real one is, where the plugin's hook on
 # Winamp's queue sees it; a key that is sent goes past it. Ctrl stays down until what it opens
 # has had time to: until there are $frames browser windows, if any are to open, and a moment
@@ -360,36 +213,8 @@ function CloseOtherFrames {
     }
     WaitFor { (Frames $procId).Count -eq 1 } 10
 }
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public static class WinampKeys {
-    [StructLayout(LayoutKind.Sequential)] struct COPYDATASTRUCT { public IntPtr dwData; public int cbData; public IntPtr lpData; }
-    [DllImport("user32.dll", EntryPoint="SendMessageW")] static extern IntPtr Send(IntPtr h, uint m, IntPtr w, ref COPYDATASTRUCT l);
-    [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
-        public int cbSize, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public int left, top, right, bottom;
-    }
-    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    // Adds a file to Winamp's playlist, as a file dropped on it would be (IPC_PLAYFILEW, which only adds it).
-    public static void Enqueue(IntPtr winamp, string path) {
-        IntPtr text = Marshal.StringToHGlobalUni(path);
-        try {
-            var data = new COPYDATASTRUCT { dwData = (IntPtr)1100, cbData = (path.Length + 1) * 2, lpData = text };
-            Send(winamp, 0x004A, IntPtr.Zero, ref data);  // WM_COPYDATA
-        } finally { Marshal.FreeHGlobal(text); }
-    }
-    // The window that has the keyboard's attention on the thread of this one.
-    public static IntPtr ActiveWindow(IntPtr window) {
-        uint pid;
-        var info = new GUITHREADINFO(); info.cbSize = Marshal.SizeOf(info);
-        return GetGUIThreadInfo(GetWindowThreadProcessId(window, out pid), ref info) ? info.active : IntPtr.Zero;
-    }
-}
-"@
-function PlaylistLength($main) {
-    [int][W]::SendMessageP($main, 0x0400, [IntPtr]::Zero, [IntPtr]124)  # WM_WA_IPC IPC_GETLISTLENGTH
-}
+# Adds a file to Winamp's playlist, as a file dropped on it would be (IPC_PLAYFILEW, which only adds it).
+function Enqueue($main, [string]$path) { [void][W]::SendData($main, 1100, "$path`0") }
 function HasWebView($client) {
     @([W]::Children($client) | Where-Object { [W]::Class($_) -like "Chrome_WidgetWin*" }).Count -gt 0
 }
@@ -417,11 +242,6 @@ function ClickOrnament($ornament, [int]$button) {
     [void][W]::PostMessage($ornament, 0x0201, [IntPtr]1, $at)  # WM_LBUTTONDOWN
     [void][W]::PostMessage($ornament, 0x0202, [IntPtr]0, $at)  # WM_LBUTTONUP
 }
-function Navigate($client, [string]$url) {
-    $edit = Control $client 1003
-    [void][W]::SendMessage($edit, 0x000C, [IntPtr]::Zero, $url)          # WM_SETTEXT
-    [void][W]::PostMessage($edit, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero)  # WM_KEYDOWN VK_RETURN
-}
 # Starts exodium_open.exe, as Windows does for a link, for the scratch Winamp's class.
 function StartOpen([string]$link) {
     $quoted = if ($link) { " `"$link`"" } else { "" }
@@ -436,38 +256,9 @@ function OpenedOk($open) {
 function ShortcutAt([string]$path) {
     (New-Object -ComObject WScript.Shell).CreateShortcut($path)
 }
-function PortOpen {
-    [bool](Get-NetTCPConnection -LocalPort $DebugPort -State Listen -ErrorAction SilentlyContinue)
-}
-# One question over the DevTools protocol, on the socket the port gives for the browser or for
-# one of its pages, and its answer's result. Sent with no Origin, which is how the port takes
-# tools' connections.
-function Cdp([string]$socketUrl, [string]$method, $params = @{}) {
-    $socket = New-Object System.Net.WebSockets.ClientWebSocket
-    $none = [Threading.CancellationToken]::None
-    try {
-        if (-not $socket.ConnectAsync([Uri]$socketUrl, $none).Wait(5000)) { return $null }
-        $request = [Text.Encoding]::UTF8.GetBytes((@{ id = 1; method = $method; params = $params } | ConvertTo-Json -Compress -Depth 6))
-        if (-not $socket.SendAsync([ArraySegment[byte]]::new($request), "Text", $true, $none).Wait(5000)) { return $null }
-        $buffer = New-Object byte[] 65536
-        $answer = New-Object IO.MemoryStream
-        do {
-            $receive = $socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), $none)
-            if (-not $receive.Wait(5000)) { return $null }
-            $answer.Write($buffer, 0, $receive.Result.Count)
-        } until ($receive.Result.EndOfMessage)
-        return ([Text.Encoding]::UTF8.GetString($answer.ToArray()) | ConvertFrom-Json).result
-    } finally {
-        $socket.Dispose()
-    }
-}
-# One to the browser itself, on the port at $debug.
-function CdpBrowser([string]$debug, [string]$method) {
-    Cdp (Invoke-RestMethod "$debug/json/version" -TimeoutSec 5).webSocketDebuggerUrl $method
-}
 # Winamp's Preferences while they are open, and a control on the page they show.
 function PrefsWindow($main) {
-    [IntPtr][int64][W]::SendMessageP($main, 0x0400, [IntPtr]::Zero, [IntPtr]619)  # WM_WA_IPC IPC_GETPREFSWND
+    [IntPtr](Ipc $main 0 619)  # IPC_GETPREFSWND
 }
 # A control on a page of the Preferences, by its number: on the page they show, if it has one.
 # Winamp's own pages use some of the numbers Exodium's page does (1302 to 1314), and a page it
@@ -504,9 +295,6 @@ function ExodiumIni {
     }
     $values
 }
-function ChildOfClass($parent, [string]$class) {
-    @([W]::Children($parent) | Where-Object { [W]::Class($_) -eq $class })[0]
-}
 function PostClick($hwnd, [int]$x, [int]$y) {
     [void][W]::PostMessage($hwnd, 0x0201, [IntPtr]1, (LParam $x $y))  # WM_LBUTTONDOWN
     [void][W]::PostMessage($hwnd, 0x0202, [IntPtr]0, (LParam $x $y))  # WM_LBUTTONUP
@@ -519,10 +307,7 @@ function SilentWav([string]$path, [double]$seconds, [int]$rate = 8000) {
                        @(2,0,16,0,0x64,0x61,0x74,0x61) + [BitConverter]::GetBytes([int]$silence.Length))
     [System.IO.File]::WriteAllBytes($path, [byte[]]($header + $silence))
 }
-# Winamp's playing: 1 playing, 3 paused, 0 stopped (IPC_ISPLAYING); and its playlist's position.
-function WinampPlaying($main) { [W]::SendMessageP($main, 0x0400, [IntPtr]0, [IntPtr]104).ToInt64() }
-function PlaylistPosition($main) { [W]::SendMessageP($main, 0x0400, [IntPtr]0, [IntPtr]125).ToInt64() }
-function WinampCommand($main, [int]$id) { [void][W]::SendMessageP($main, 0x0111, [IntPtr]$id, [IntPtr]::Zero) }
+function PlaylistPosition($main) { Ipc $main 0 125 }  # IPC_GETLISTPOS
 # What the probe has written down, the latest last: when, and the loudest value each kind
 # of visualizer was given.
 function ProbeReadings {
@@ -593,12 +378,6 @@ function WebViewPopups($procId) {
     $ids.Remove([int]$procId)
     @($ids.Keys | ForEach-Object { [W]::TopLevel([uint32]$_) } | Where-Object { [W]::IsWindowVisible($_) })
 }
-function QuitWinamp($process) {
-    if ($process.HasExited) { return }
-    $main = @([W]::TopLevel([uint32]$process.Id) | Where-Object { [W]::Class($_) -eq $Instance })
-    if ($main.Count) { [void][W]::PostMessage($main[0], 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
-    if (-not $process.WaitForExit(30000)) { "  FAIL  Winamp did not exit within 30 s; killing it"; $script:failures++; $process.Kill(); $process.WaitForExit() }
-}
 
 "=== smoke test: $Label ==="
 $plugin = Get-Item "$wa\Plugins\gen_browser.dll"
@@ -614,7 +393,7 @@ $profileDir = "$wa\Plugins\exodium_data\webview_profile\EBWebView\Default"
 New-Item -ItemType Directory -Force $profileDir | Out-Null
 [System.IO.File]::WriteAllText("$profileDir\Preferences", '{"download":{"default_directory":' + (ConvertTo-Json $downloads) + ',"prompt_for_download":false}}')
 
-$p = Start-Process "$wa\winamp.exe" -ArgumentList "/CLASS=$Instance" -PassThru
+$p = StartWinamp
 $procId = [uint32]$p.Id
 try {
     Check (WaitFor { (Frames $procId).Count -ge 1 } 30) "plugin loaded and made its frame"
@@ -643,14 +422,14 @@ try {
 
     # Ctrl+N in Winamp's own windows opens a browser window, as it does in one, except where
     # Winamp has the key itself: in the playlist editor it is New playlist.
-    $main = @([W]::TopLevel($procId) | Where-Object { [W]::Class($_) -eq $Instance })[0]
+    $main = MainWindow $p
     PressCtrlN $main 2
     $made = @(Frames $procId | Where-Object { $_ -ne $frame })
     Check ($made.Count -eq 1 -and [W]::IsWindowVisible($made[0]) -and (TabButtons (ClientOf $made[0])).Count -eq 1) "Ctrl+N in Winamp's main window opens a browser window: $($made.Count) opened"
     if ($made.Count -eq 1) {
         $order = @([W]::TopLevel($procId))
         Check ([array]::IndexOf($order, $made[0]) -lt [array]::IndexOf($order, $main)) "it comes up in front of Winamp's main window"
-        Check ([WinampKeys]::ActiveWindow($main) -eq $made[0]) "with the keyboard in it: '$([W]::Title([WinampKeys]::ActiveWindow($main)))'"
+        Check ([W]::Active($main) -eq $made[0]) "with the keyboard in it: '$([W]::Title([W]::Active($main)))'"
     }
     PressCtrlN (Control $client 1003) 3
     Check ((Frames $procId).Count -eq 3) "Ctrl+N in a browser window's address bar still opens just the one: $((Frames $procId).Count - 2) opened"
@@ -666,8 +445,8 @@ try {
 
     $wav = Join-Path $ScratchDir "ctrl-n.wav"
     SilentWav $wav 0.1
-    [WinampKeys]::Enqueue($main, $wav)
-    $playlist = [IntPtr][int64][W]::SendMessageP($main, 0x0400, [IntPtr]1, [IntPtr]260)  # WM_WA_IPC IPC_GETWND, the playlist editor
+    Enqueue $main $wav
+    $playlist = [IntPtr](Ipc $main 1 260)  # IPC_GETWND, the playlist editor
     if ((WaitFor { (PlaylistLength $main) -ge 1 } 5)) {
         PressCtrlN $playlist
         Check ((Frames $procId).Count -eq 1 -and (PlaylistLength $main) -eq 0) "Ctrl+N in the playlist editor is still Winamp's New playlist, and opens no browser window: $(PlaylistLength $main) left in the playlist"
@@ -1022,10 +801,10 @@ window.open("opened.html", "_blank", features[location.search]);
     # Downloads are followed in a panel of the browser's own, in place of WebView2's dialog,
     # which took the window over: the browser's shortcuts stopped while it was open. The
     # page keeps the keyboard, and Escape closes the panel wherever the keyboard is.
-    $panel = ChildOfClass $client "ExodiumDownloads"
-    $downloadsButton = ChildOfClass $client "ExodiumDownloadsButton"
+    $panel = [W]::ChildOfClass($client, "ExodiumDownloads")
+    $downloadsButton = [W]::ChildOfClass($client, "ExodiumDownloadsButton")
     $edit = Control $client 1003
-    Check ($panel -and $downloadsButton -and -not [W]::IsWindowVisible($downloadsButton)) "there is no downloads button while there are no downloads"
+    Check ($panel -ne [IntPtr]::Zero -and $downloadsButton -ne [IntPtr]::Zero -and -not [W]::IsWindowVisible($downloadsButton)) "there is no downloads button while there are no downloads"
     $er = New-Object W+RECT; [void][W]::GetWindowRect($edit, [ref]$er); $editWidth = $er.R - $er.L
     $dlName = "exodium-smoke-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".txt"
     Set-Content "$pages\download.html" @"
@@ -1248,8 +1027,8 @@ window.open("opened.html", "_blank", features[location.search]);
 
     # Winamp's library window wears the ornaments as well (library_frame.cpp). Their buttons
     # maximize it, close it as Winamp's own close button does, and minimize Winamp with it.
-    $main = @([W]::TopLevel($procId) | Where-Object { [W]::Class($_) -eq $Instance })[0]
-    $libraryFrame = @([W]::TopLevel($procId) | Where-Object { [W]::Class($_) -eq "Winamp Gen" -and [W]::Title($_) -eq "Winamp Library" })[0]
+    $main = MainWindow $p
+    $libraryFrame = LibraryWindow $p
     if (-not $libraryFrame) {
         "  SKIP  the library window's ornaments: the scratch Winamp has no library"
     } else {
@@ -1405,7 +1184,7 @@ window.open("opened.html", "_blank", features[location.search]);
 
     # Exodium's page in Winamp's Preferences, opened the way the Configure button for the
     # plugin opens it, under Plug-ins > General Purpose.
-    $main = @([W]::TopLevel($procId) | Where-Object { [W]::Class($_) -eq $Instance })[0]
+    $main = MainWindow $p
     [void][W]::PostMessage($main, 0x0400, [IntPtr]35, [IntPtr]380)  # WM_WA_IPC IPC_OPENPREFSTOPAGE, General Purpose
     $prefs = [IntPtr]::Zero
     Check (WaitFor { $script:prefs = PrefsWindow $main; $script:prefs -ne [IntPtr]::Zero -and [W]::IsWindowVisible($script:prefs) } 10) "Winamp's Preferences open"
@@ -1836,22 +1615,7 @@ public static class GlowTiming {
         Check (@($lookControls | Where-Object { -not [W]::IsWindowEnabled($_) }).Count -eq 0) "with its sliders and buttons"
 
         # The page as drawn, for a look at its layout: Winamp gives every page the same room.
-        Add-Type -AssemblyName System.Drawing
-        if (-not ("PageShot" -as [type])) {
-            Add-Type @"
-using System; using System.Runtime.InteropServices;
-public static class PageShot {
-    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
-}
-"@
-        }
-        $pr = New-Object W+RECT; [void][W]::GetWindowRect($prefs, [ref]$pr)
-        $shot = New-Object System.Drawing.Bitmap ($pr.R - $pr.L), ($pr.B - $pr.T)
-        $graphics = [System.Drawing.Graphics]::FromImage($shot)
-        $dc = $graphics.GetHdc(); [void][PageShot]::PrintWindow($prefs, $dc, 2); $graphics.ReleaseHdc($dc); $graphics.Dispose()
-        $shotPath = Join-Path $ScratchDir "prefs-page.png"
-        $shot.Save($shotPath, [System.Drawing.Imaging.ImageFormat]::Png); $shot.Dispose()
-        "  info  Exodium's page in the Preferences: $shotPath"
+        Shot $prefs "prefs-page.png"
 
         # The glow's sliders: at the look it has to begin with, which a dragged slider changes as
         # it goes, and which is written once the slider is let go. Default puts it all back.
@@ -1952,15 +1716,15 @@ public static class PageShot {
     # It comes last, so its page's visit is in no history an earlier check counts.
     if ($soundTested) {
         [void][W]::ShowWindowAsync($frame, 4)  # SW_SHOWNOACTIVATE: its page is clicked
-        [void][W]::SendMessageP($main, 0x0400, [IntPtr]0, [IntPtr]101)  # IPC_DELETE: an empty playlist
+        [void](Ipc $main 0 101)  # IPC_DELETE: an empty playlist
         foreach ($name in "Silence one", "Silence two") {
             SilentWav (Join-Path $ScratchDir "$name.wav") 5
-            [WinampKeys]::Enqueue($main, (Join-Path $ScratchDir "$name.wav"))
+            Enqueue $main (Join-Path $ScratchDir "$name.wav")
         }
         [void](WaitFor { (PlaylistLength $main) -eq 2 } 5)
-        [void][W]::SendMessageP($main, 0x0400, [IntPtr]1, [IntPtr]121)  # IPC_SETPLAYLISTPOS: the second
+        [void](Ipc $main 1 121)  # IPC_SETPLAYLISTPOS: the second
         # With shuffle on, the pages must still be what plays, not a track picked at random.
-        [void][W]::SendMessageP($main, 0x0400, [IntPtr]1, [IntPtr]252)  # IPC_SET_SHUFFLE
+        [void](Ipc $main 1 252)  # IPC_SET_SHUFFLE
         $tone = Join-Path $ScratchDir "tone.html"
         [System.IO.File]::WriteAllText($tone, @'
 <!doctype html>
@@ -2036,8 +1800,8 @@ document.addEventListener('click', () => {
 
         PostClick (PageWidget $client) 200 200  # quiet
         WinampCommand $main 40047
-        [void][W]::SendMessageP($main, 0x0400, [IntPtr]0, [IntPtr]252)  # shuffle off
-        [void][W]::SendMessageP($main, 0x0400, [IntPtr]0, [IntPtr]101)  # the playlist empty again
+        [void](Ipc $main 0 252)  # shuffle off
+        [void](Ipc $main 0 101)  # the playlist empty again
     } else { "  SKIP  the pages' sound in Winamp's visualizers: in_exodium.dll or vis_probe.dll isn't beside the plugin" }
 
     # What typed text is taken for, the history's journal, a tab's menu, tabs by number, and
@@ -2132,25 +1896,7 @@ document.addEventListener('click', () => {
     Check (WaitFor { [W]::Title($frame) -eq "last has the keyboard" } 5) "Shift+Tab moves it to the last: '$([W]::Title($frame))'"
 
     # The window as drawn, for a look at the star and the strip.
-    Add-Type -AssemblyName System.Drawing
-    if (-not ("PageShot" -as [type])) {
-        Add-Type @"
-using System; using System.Runtime.InteropServices;
-public static class PageShot {
-    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
-}
-"@
-    }
-    $shootFrame = { param([string]$name)
-        $fr = New-Object W+RECT; [void][W]::GetWindowRect($frame, [ref]$fr)
-        $shot = New-Object System.Drawing.Bitmap ($fr.R - $fr.L), ($fr.B - $fr.T), ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-        $graphics = [System.Drawing.Graphics]::FromImage($shot)
-        $dc = $graphics.GetHdc(); [void][PageShot]::PrintWindow($frame, $dc, 2); $graphics.ReleaseHdc($dc); $graphics.Dispose()
-        $shotPath = Join-Path $ScratchDir $name
-        $shot.Save($shotPath, [System.Drawing.Imaging.ImageFormat]::Png); $shot.Dispose()
-        $shotPath
-    }
-    "  info  the browser window: $(& $shootFrame "browser-window.png")"
+    Shot $frame "browser-window.png"
 
     # A site of the test's own, on this computer, for what goes by a page's site: a file has
     # none. Every address on it is a page, which says in its title how large it is drawn, in
@@ -2233,7 +1979,7 @@ public static class TestSite {
 
         & $typeInBar "localh"
         Check ((& $rows) -eq 4) "typing the start of the site's name lists the typed text, the site and its two pages: $(& $rows) rows"
-        "  info  the address bar's list: $(& $shootFrame "address-bar-list.png")"
+        Shot $frame "address-bar-list.png"
         & $pressRow (& $rowPoint 2 $true); & $letGoOfRow (& $rowPoint 2 $true)
         Check ((WaitFor { (& $rows) -eq 3 } 5) -and (& $forgotten "beta") -and -not (& $forgotten "alpha")) "the x on the page visited last forgets that page alone, in the history's journal at once: $(& $rows) rows"
         Check ([W]::Focus($client) -eq $addressBar -and (& $urlBar) -eq "localh") "with the keyboard and the typed text still in the address bar: '$(& $urlBar)'"
@@ -2282,7 +2028,7 @@ public static class TestSite {
         [void][W]::PostMessage($zoomIn, 0x0202, [IntPtr]0, (LParam 5 5))  # WM_LBUTTONUP
         Check ((& $zoomSays "150%") -and (& $drawnAtTimes 1.5)) "and so is a second click right after it: '$([W]::Text($zoomLevel))', drawn at $(& $drawnAt)"
         Check ([W]::Class([W]::Focus($client)) -ne "Button") "the keyboard isn't left on the button: $([W]::Class([W]::Focus($client)))"
-        "  info  the zoom on the toolbar: $(& $shootFrame "zoom-buttons.png")"
+        Shot $frame "zoom-buttons.png"
 
         & $newTab
         Check ((& $zoomShown) -eq 0 -and (& $barWidth) -eq $widthNormal) "a tab on another site, at 100%, has none of them, and the whole address bar: $(& $zoomShown) showing"
@@ -2338,7 +2084,6 @@ public static class TestSite {
 finally {
     QuitWinamp $p
 }
-Check ($p.ExitCode -eq 0) ("Winamp exited cleanly: exit code 0x{0:X8}" -f $p.ExitCode)
 
 $history = "$wa\Plugins\exodium_data\history.txt"
 if (Test-Path $history) {
@@ -2385,10 +2130,9 @@ if ($movedTo) {
 
 # This time with the debugging port on, as Claude Code uses it. It goes in the [Exodium]
 # section the settings page has written to, not in a second one, which would go unread.
-[void][W]::WritePrivateProfileString("Exodium", "remote_debugging_port", "$DebugPort", "$ini\winamp.ini")
 # And without the windows open when Winamp last closed coming back as it starts, which the
 # checks below would count among the links' windows. tools\session-test.ps1 tests those.
-[void][W]::WritePrivateProfileString("Exodium", "restore_windows", "0", "$ini\winamp.ini")
+WriteIni "$ini\winamp.ini" "Exodium" @{ remote_debugging_port = $DebugPort; restore_windows = 0 }
 
 # With Winamp closed: two links clicked together start one Winamp. Whichever gets there
 # first has a new window, and the other a new tab of it.
@@ -2408,7 +2152,7 @@ if ($started) {
         Check ((& $running).Count -eq 1) "both links went to one Winamp"
         # In order from the front: the links' window comes up over Winamp's own.
         $order = @([W]::TopLevel($startedId))
-        $mainAt = [array]::IndexOf($order, @($order | Where-Object { [W]::Class($_) -eq $Instance })[0])
+        $mainAt = [array]::IndexOf($order, (MainWindow $started))
         $above = @(& $visible | Where-Object { [array]::IndexOf($order, $_) -lt $mainAt })
         Check ($above.Count -eq (& $visible).Count) "and it is in front of Winamp's main window"
 
@@ -2425,20 +2169,17 @@ if ($started) {
         } else { Check $false "a window to open a tab in after the restart" }
 
         # What tools see on the debugging port.
-        $debug = "http://127.0.0.1:$DebugPort"
-        # In brackets, or Windows PowerShell hands the whole list down the pipe as one item.
-        $pages = { @((Invoke-RestMethod "$debug/json/list" -TimeoutSec 5) | Where-Object { $_.type -eq "page" }) }
-        Check (@(& $pages | Where-Object { $_.url -eq $linkUrl }).Count -eq 1) "the debugging port shows the page in a tab"
-        $wanted = @(& $pages | Where-Object { $_.url -eq $linkUrl })[0]
+        Check (@(Pages | Where-Object { $_.url -eq $linkUrl }).Count -eq 1) "the debugging port shows the page in a tab"
+        $wanted = @(Pages | Where-Object { $_.url -eq $linkUrl })[0]
         [void](Invoke-WebRequest "$debug/json/close/$($wanted.id)" -UseBasicParsing -TimeoutSec 5)
-        Check (WaitFor { @(& $pages | Where-Object { $_.id -eq $wanted.id }).Count -eq 0 } 5) "a tab closed from there goes, with no page kept behind for tools to find"
+        Check (WaitFor { @(Pages | Where-Object { $_.id -eq $wanted.id }).Count -eq 0 } 5) "a tab closed from there goes, with no page kept behind for tools to find"
         Check (WaitFor { ((& $linkTabs) -join "|") -eq "Linked Page" } 5) "and it goes from its window's strip, which keeps the other: '$((& $linkTabs) -join "' | '")'"
 
         # A window of Claude's, known by the tools' start page in its address, has a browser
         # profile of its own: a browser context apart from the user's pages', on the port.
         $claudeUrl = "$linkUrl#exodium_start.html"
         Check (OpenedOk (StartOpen $claudeUrl)) "a window of Claude's is handed over"
-        Check (WaitFor { @(& $pages | Where-Object { $_.url -eq $claudeUrl }).Count -eq 1 } 30) "the debugging port shows Claude's page"
+        Check (WaitFor { @(Pages | Where-Object { $_.url -eq $claudeUrl }).Count -eq 1 } 30) "the debugging port shows Claude's page"
         # It is a window of its own, not a tab of the user's, and no link of the user's goes in
         # it, in front or not.
         $claudeFrame = @(& $visible | Where-Object { $_ -ne $linkedFrame })[0]
@@ -2447,7 +2188,7 @@ if ($started) {
             [void][W]::SetWindowPos($claudeFrame, [IntPtr]::Zero, 0, 0, 0, 0, 0x0013)  # HWND_TOP; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
             [void](OpenedOk (StartOpen $linkUrl))
             Check ((WaitFor { (TabTexts (ClientOf $linkedFrame)) -contains "Opened Page" } 30) -and (TabButtons (ClientOf $claudeFrame)).Count -eq 1) "a link goes past Claude's window in front, into the user's: '$((TabTexts (ClientOf $linkedFrame)) -join "' | '")', $((TabButtons (ClientOf $claudeFrame)).Count) tab(s) in Claude's"
-            $again = @(& $pages | Where-Object { $_.url -eq $linkUrl })[0]
+            $again = @(Pages | Where-Object { $_.url -eq $linkUrl })[0]
             if ($again) { [void](Invoke-WebRequest "$debug/json/close/$($again.id)" -UseBasicParsing -TimeoutSec 5) }
             [void](WaitFor { (TabButtons (ClientOf $linkedFrame)).Count -eq 1 } 5)
 
@@ -2457,19 +2198,19 @@ if ($started) {
             [void](OpenedOk (StartOpen $claudeSecond))
             Check ((WaitFor { (TabButtons (ClientOf $claudeFrame)).Count -eq 2 } 30) -and @(& $visible).Count -eq 2) "a second page of Claude's is a tab in Claude's window: $((TabButtons (ClientOf $claudeFrame)).Count) tabs, $(@(& $visible).Count) windows"
             Check ([W]::Title($claudeFrame) -like "* (Claude)") "which says whose it is: '$([W]::Title($claudeFrame))'"
-            [void](WaitFor { @(& $pages | Where-Object { $_.url -eq $claudeSecond }).Count -eq 1 } 30)
-            $drawing = @(& $pages | Where-Object { $_.url -eq $claudeUrl -or $_.url -eq $claudeSecond } | ForEach-Object { (Cdp $_.webSocketDebuggerUrl "Runtime.evaluate" @{ expression = "document.visibilityState"; returnByValue = $true }).result.value })
+            [void](WaitFor { @(Pages | Where-Object { $_.url -eq $claudeSecond }).Count -eq 1 } 30)
+            $drawing = @(Pages | Where-Object { $_.url -eq $claudeUrl -or $_.url -eq $claudeSecond } | ForEach-Object { (Cdp $_.webSocketDebuggerUrl "Runtime.evaluate" @{ expression = "document.visibilityState"; returnByValue = $true }).result.value })
             Check ($drawing.Count -eq 2 -and @($drawing | Where-Object { $_ -ne "visible" }).Count -eq 0) "both of Claude's pages are drawing, the one out of view too: $($drawing -join ', ')"
-            foreach ($second in @(& $pages | Where-Object { $_.url -eq $claudeSecond })) {
+            foreach ($second in @(Pages | Where-Object { $_.url -eq $claudeSecond })) {
                 [void](Invoke-WebRequest "$debug/json/close/$($second.id)" -UseBasicParsing -TimeoutSec 5)
             }
             [void](WaitFor { (TabButtons (ClientOf $claudeFrame)).Count -eq 1 } 5)
         }
-        $targets = @((CdpBrowser $debug "Target.getTargets").targetInfos | Where-Object { $_.type -eq "page" })
+        $targets = @((CdpBrowser "Target.getTargets").targetInfos | Where-Object { $_.type -eq "page" })
         $claudeContext = @($targets | Where-Object { $_.url -eq $claudeUrl })[0].browserContextId
         $userContexts = @($targets | Where-Object { $_.url -ne $claudeUrl } | ForEach-Object { $_.browserContextId } | Select-Object -Unique)
         Check ($claudeContext -and $userContexts.Count -ge 1 -and $userContexts -notcontains $claudeContext) "Claude's page is in a profile of its own: '$claudeContext', the user's '$($userContexts -join "', '")'"
-        foreach ($claudePage in @(& $pages | Where-Object { $_.url -eq $claudeUrl })) {
+        foreach ($claudePage in @(Pages | Where-Object { $_.url -eq $claudeUrl })) {
             [void](Invoke-WebRequest "$debug/json/close/$($claudePage.id)" -UseBasicParsing -TimeoutSec 5)
         }
         Check (WaitFor { @(& $visible).Count -eq 1 } 5) "and its window goes when it is closed"
@@ -2479,7 +2220,6 @@ if ($started) {
     finally {
         QuitWinamp $started
     }
-    Check ($started.ExitCode -eq 0) ("Winamp started by a link exited cleanly: exit code 0x{0:X8}" -f $started.ExitCode)
     Check (WaitFor { -not (PortOpen) } 10) "a page made through the debugging port doesn't keep the port open past Winamp"
 }
 
@@ -2496,7 +2236,7 @@ if (Test-Path -LiteralPath $keptShortcut) {
             $visible = { @(Frames $startedId | Where-Object { [W]::IsWindowVisible($_) }) }
             Check (WaitFor { @(& $visible | Where-Object { [W]::Title($_) -eq "Exodium Home" }).Count -eq 1 } 40) "and a window on the home page opens: '$((& $visible | ForEach-Object { [W]::Title($_) }) -join "' | '")'"
             $order = @([W]::TopLevel($startedId))
-            $mainAt = [array]::IndexOf($order, @($order | Where-Object { [W]::Class($_) -eq $Instance })[0])
+            $mainAt = [array]::IndexOf($order, (MainWindow $started))
             Check (@(& $visible | Where-Object { [array]::IndexOf($order, $_) -lt $mainAt }).Count -eq @(& $visible).Count) "in front of Winamp's main window"
             # Not a check: what else of Winamp's comes up with it, from the front.
             $shownWith = @($order | Where-Object { [W]::IsWindowVisible($_) } | ForEach-Object { "$([W]::Class($_)) '$([W]::Title($_))'" })
@@ -2505,7 +2245,6 @@ if (Test-Path -LiteralPath $keptShortcut) {
         finally {
             QuitWinamp $started
         }
-        Check ($started.ExitCode -eq 0) ("Winamp started from the Start menu exited cleanly: exit code 0x{0:X8}" -f $started.ExitCode)
     }
 } else { Check $false "a shortcut kept from the Start menu's checkbox, to start Winamp with" }
 
@@ -2527,9 +2266,8 @@ $logFile = "$wa\Plugins\exodium_data\exodium.log"
 Remove-Item $logFile -ErrorAction SilentlyContinue
 
 $env:EXODIUM_SLEEP_TABS_MS = "12000"
-$sleepy = Start-Process "$wa\winamp.exe" -ArgumentList "/CLASS=$Instance" -PassThru
+$sleepy = StartWinamp
 Remove-Item Env:\EXODIUM_SLEEP_TABS_MS
-[void]$sleepy.Handle
 $sleepyId = [uint32]$sleepy.Id
 $ended = $false
 try {
@@ -2579,8 +2317,7 @@ try {
         [void][W]::PostMessage($privateClient, 0x0111, [IntPtr]1101, [IntPtr]::Zero)  # WM_COMMAND kIdNewTab
         Check (WaitFor { (TabButtons $privateClient).Count -eq 2 } 10) "and a second tab opens in it"
         Start-Sleep -Seconds 3
-        $debug = "http://127.0.0.1:$DebugPort"
-        $targets = @((CdpBrowser $debug "Target.getTargets").targetInfos | Where-Object { $_.type -eq "page" })
+        $targets = @((CdpBrowser "Target.getTargets").targetInfos | Where-Object { $_.type -eq "page" })
         $privateUrl = & $sleepUrl "private"
         $privateContext = @($targets | Where-Object { $_.url -eq $privateUrl })[0].browserContextId
         $otherContexts = @($targets | Where-Object { $_.browserContextId -ne $privateContext } | ForEach-Object { $_.browserContextId } | Select-Object -Unique)
@@ -2609,8 +2346,7 @@ finally {
 # The browser's own processes go once Winamp has, and its port with them.
 Check (WaitFor { -not (PortOpen) } 20) "the Winamp that was ended leaves no browser behind"
 Start-Sleep -Seconds 2
-$after = Start-Process "$wa\winamp.exe" -ArgumentList "/CLASS=$Instance" -PassThru
-[void]$after.Handle
+$after = StartWinamp
 try {
     Check (WaitFor { (Frames ([uint32]$after.Id)).Count -ge 1 } 30) "and Winamp starts after it"
     Start-Sleep -Seconds 2
@@ -2618,7 +2354,6 @@ try {
 finally {
     QuitWinamp $after
 }
-Check ($after.ExitCode -eq 0) ("it exits cleanly: exit code 0x{0:X8}" -f $after.ExitCode)
 $historyLines = @(if (Test-Path $historyFile) { [IO.File]::ReadAllLines($historyFile) })
 $cutOff = @($historyLines | Where-Object { $_ -like "file:*/cutoff.html`t*" })
 Check ($cutOff.Count -eq 1 -and $cutOff[0].Split("`t")[1] -eq "1" -and $cutOff[0].Split("`t")[4] -eq "Cut Off") "the history has the page visited just before Winamp was ended, counted once: $($cutOff -join ' ')"

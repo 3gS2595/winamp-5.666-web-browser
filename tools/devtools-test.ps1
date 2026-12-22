@@ -13,6 +13,10 @@
     The debugging port is on throughout: docked DevTools are served by it. What the
     DevTools themselves show is asked of their page over that port, as any tool would.
 
+    Pictures of the window with its DevTools on each side, for how the strip and the splitter
+    look, go in -ScratchDir\shots. What the webviews show isn't in them on a desktop that
+    isn't shown.
+
     The exit code is the number of checks that failed.
 
 .EXAMPLE
@@ -26,9 +30,6 @@ param(
     [string]$ScratchDir = (Join-Path $env:TEMP "exodium-devtools-test"),
     # Not the port in real use, nor the smoke test's.
     [int]$DebugPort = 9336,
-    # A folder to save pictures of the window in, with its DevTools on each side: how the strip
-    # and the splitter look. What the webviews show isn't in them on a desktop that isn't shown.
-    [string]$ShotDir = "",
     [switch]$OnScreen,
     [switch]$OnOwnDesktop
 )
@@ -42,164 +43,17 @@ if (-not $OnScreen -and -not $OnOwnDesktop) {
     exit $LASTEXITCODE
 }
 
-if (-not (Test-Path "$wa\winamp.exe")) {
-    "Copying $WinampDir to $ScratchDir ..."
-    # As the smoke test: without the browser's data, and without the plugins that make a noise, reach outside or move windows.
-    $skipDirs = (Join-Path $WinampDir "Plugins\exodium_data"), (Join-Path $WinampDir "wv2_userdata")
-    robocopy $WinampDir $wa /E /XD $skipDirs /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll gen_screen_layouts.dll "gen_browser.dll*" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-    robocopy $SettingsDir $ini /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-    Set-Content -Path "$wa\paths.ini" -Value "[Winamp]`r`ninidir=$ini" -Encoding ascii
-}
-Copy-Item $PluginPath "$wa\Plugins\gen_browser.dll" -Force
-$loader = Join-Path (Split-Path -Parent $PluginPath) "WebView2Loader.dll"
-if (Test-Path $loader) { Copy-Item $loader "$wa\Plugins\WebView2Loader.dll" -Force }
-$opener = Join-Path (Split-Path -Parent $PluginPath) "exodium_open.exe"
-if (Test-Path $opener) { Copy-Item $opener "$wa\Plugins\exodium_open.exe" -Force }
-# Nothing here plays, so the visualizers' input plugin isn't wanted.
-Remove-Item "$wa\Plugins\in_exodium.dll", "$wa\Plugins\vis_probe.dll" -ErrorAction SilentlyContinue
+. "$PSScriptRoot\test-common.ps1"
+
+if (-not (Test-Path "$wa\winamp.exe")) { CopyWinamp; CopySettings }
+PutBrowserIn
 # The browser starts with no profile, so that the DevTools are as they are the first time.
 Remove-Item "$wa\Plugins\exodium_data" -Recurse -Force -ErrorAction SilentlyContinue
 
-# A modest window place, none of the settings of earlier runs, and the debugging port on.
-# The windows of the last run don't come back, so each run starts with the one.
-$iniText = [System.IO.File]::ReadAllText("$ini\winamp.ini")
-$iniText = [regex]::Replace($iniText, '(?ms)^\[EmbedWndExample\]\r?\n.*?(?=^\[|\z)', "[EmbedWndExample]`r`nxpos=100`r`nypos=90`r`nwidth=900`r`nheight=638`r`n")
-$iniText = [regex]::Replace($iniText, '(?ms)^\[Exodium\]\r?\n.*?(?=^\[|\z)', "")
-$iniText = $iniText.TrimEnd() + "`r`n[Exodium]`r`nrestore_windows=0`r`nremote_debugging_port=$DebugPort`r`n"
-[System.IO.File]::WriteAllText("$ini\winamp.ini", $iniText)
+# The debugging port on. The windows of the last run don't come back, so each run starts with the one.
+ResetBrowserSettings @{ restore_windows = 0; remote_debugging_port = $DebugPort }
 
-Add-Type -ReferencedAssemblies System.Drawing @"
-using System;
-using System.Text;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-public static class W {
-    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
-    // A picture of a window, saved as a PNG.
-    public static void Shot(IntPtr h, string path) {
-        RECT r; GetWindowRect(h, out r);
-        using (var picture = new System.Drawing.Bitmap(r.R - r.L, r.B - r.T, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {
-            using (var graphics = System.Drawing.Graphics.FromImage(picture)) {
-                IntPtr dc = graphics.GetHdc();
-                PrintWindow(h, dc, 2);  // PW_RENDERFULLCONTENT
-                graphics.ReleaseHdc(dc);
-            }
-            picture.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-        }
-    }
-    public delegate bool EnumProc(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")] public static extern IntPtr SendMessageSb(IntPtr h, uint m, IntPtr w, StringBuilder l);
-    [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr SendMessageP(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
-    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern uint GetPrivateProfileString(string section, string key, string fallback, StringBuilder value, uint size, string file);
-    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool on);
-    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] public static extern bool GetKeyboardState(byte[] state);
-    [DllImport("user32.dll")] public static extern bool SetKeyboardState(byte[] state);
-    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-    public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
-    public static string Title(IntPtr h) { var s = new StringBuilder(1024); GetWindowText(h, s, 1024); return s.ToString(); }
-    public static string Text(IntPtr h) { var s = new StringBuilder(4096); SendMessageSb(h, 0x000D, (IntPtr)4096, s); return s.ToString(); }
-    public static string Ini(string file, string key) { var s = new StringBuilder(256); GetPrivateProfileString("Exodium", key, "", s, 256, file); return s.ToString(); }
-    public static List<IntPtr> TopLevel(uint pid) {
-        var list = new List<IntPtr>();
-        EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) list.Add(h); return true; }, IntPtr.Zero);
-        return list;
-    }
-    public static List<IntPtr> Children(IntPtr parent) {
-        var list = new List<IntPtr>();
-        EnumChildWindows(parent, (h, l) => { list.Add(h); return true; }, IntPtr.Zero);
-        return list;
-    }
-}
-"@
-[void][W]::SetProcessDPIAware()
-$script:failures = 0
-
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { "  PASS  $what" } else { $script:failures++; "  FAIL  $what" }
-}
-function WaitFor([scriptblock]$cond, [int]$seconds = 30) {
-    $until = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $until) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 250 }
-    return $false
-}
-function LParam([int]$x, [int]$y) { [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF)) }
-function ClientOf($frame) {
-    foreach ($c in [W]::Children($frame)) { if ([W]::Class($c) -eq "ExodiumClient") { return $c } }
-    return [IntPtr]::Zero
-}
-function Frames($procId) {
-    @([W]::TopLevel($procId) | Where-Object { [W]::Class($_) -eq "Winamp Gen" -and (ClientOf $_) -ne [IntPtr]::Zero })
-}
-function Control($client, [int]$id) {
-    foreach ($c in [W]::Children($client)) { if ([W]::GetParent($c) -eq $client -and [W]::GetDlgCtrlID($c) -eq $id) { return $c } }
-    return [IntPtr]::Zero
-}
-$TabBase = 0x8000 + 43
-function TabButtons($client) {
-    @([W]::Children($client) | Where-Object { [W]::GetParent($_) -eq $client -and [W]::GetDlgCtrlID($_) -ge $TabBase -and [W]::GetDlgCtrlID($_) -lt ($TabBase + 4096) } | Sort-Object { [W]::GetDlgCtrlID($_) })
-}
-function TabByText($client, [string]$text) { @(TabButtons $client | Where-Object { [W]::Text($_) -eq $text })[0] }
-function Navigate($client, [string]$url) {
-    $edit = Control $client 1003
-    [void][W]::SendMessage($edit, 0x000C, [IntPtr]::Zero, $url)          # WM_SETTEXT
-    [void][W]::PostMessage($edit, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero)  # WM_KEYDOWN VK_RETURN
-}
-# As in the smoke test: keys held as far as the browser's thread can tell, and none other.
-function WithKeys($window, [int[]]$keys, [scriptblock]$action) {
-    $owner = [uint32]0
-    $thread = [W]::GetWindowThreadProcessId($window, [ref]$owner)
-    $me = [W]::GetCurrentThreadId()
-    [void][W]::AttachThreadInput($me, $thread, $true)
-    try {
-        $saved = New-Object byte[] 256
-        [void][W]::GetKeyboardState($saved)
-        $held = [byte[]]$saved.Clone()
-        foreach ($modifier in 0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5) { $held[$modifier] = 0 }
-        foreach ($key in $keys) { $held[$key] = 0x80 }
-        [void][W]::SetKeyboardState($held)
-        try { & $action } finally { [void][W]::SetKeyboardState($saved) }
-    } finally {
-        [void][W]::AttachThreadInput($me, $thread, $false)
-    }
-}
-$VK_SHIFT = 0x10; $VK_CONTROL = 0x11; $VK_F12 = 0x7B
-# A key pressed in a browser window with modifiers held. The script block sees the variables
-# of WithKeys before this function's, so the key mustn't be called $key there.
-function PressKeys($client, [int[]]$mods, [int]$vk) {
-    WithKeys $client $mods { [void][W]::SendMessageP($client, 0x0100, [IntPtr]$vk, [IntPtr]::Zero) }  # WM_KEYDOWN
-}
-function ClickTab($button) {
-    [void][W]::PostMessage($button, 0x0201, [IntPtr]1, (LParam 10 10))  # WM_LBUTTONDOWN
-    [void][W]::PostMessage($button, 0x0202, [IntPtr]0, (LParam 10 10))  # WM_LBUTTONUP
-    Start-Sleep -Milliseconds 300
-}
-function StartWinamp {
-    $process = Start-Process "$wa\winamp.exe" -ArgumentList "/CLASS=$Instance" -PassThru
-    [void]$process.Handle
-    $process
-}
-function QuitWinamp($process) {
-    if ($process.HasExited) { return }
-    $main = @([W]::TopLevel([uint32]$process.Id) | Where-Object { [W]::Class($_) -eq $Instance })
-    if ($main.Count) { [void][W]::PostMessage($main[0], 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }  # WM_CLOSE
-    if (-not $process.WaitForExit(30000)) { Check $false "Winamp exits within 30 s; killing it"; $process.Kill(); $process.WaitForExit() }
-}
-function PortOpen { [bool](Get-NetTCPConnection -LocalPort $DebugPort -State Listen -ErrorAction SilentlyContinue) }
+$VK_F12 = 0x7B
 
 # ---- where things are in a window ----
 
@@ -232,12 +86,6 @@ function Layout($client) {
 # The webview at a place in a window, which keys for it are posted to.
 function ViewAt($client, $place) {
     @(Views $client | Where-Object { (Show (PlaceIn $client $_)) -eq (Show $place) })[0]
-}
-function Shot($frame, [string]$name) {
-    if (-not $ShotDir) { return }
-    New-Item -ItemType Directory -Force $ShotDir | Out-Null
-    Start-Sleep -Milliseconds 500
-    [W]::Shot($frame, (Join-Path $ShotDir "$name.png"))
 }
 # Gives the DevTools in view the keyboard, by a click in their middle (on their console,
 # there is nothing there for a click to set off), and says which window of their webview
@@ -290,40 +138,10 @@ function DragSplitter($client, [int]$dx, [int]$dy) {
 
 # ---- what the debugging port says ----
 
-$debug = "http://127.0.0.1:$DebugPort"
-# In brackets, or Windows PowerShell hands the whole list down the pipe as one item.
-function Pages { @((Invoke-RestMethod "$debug/json/list" -TimeoutSec 5) | Where-Object { $_.type -eq "page" }) }
 function DevToolsPages { @(Pages | Where-Object { $_.url -like "$debug/devtools/devtools_app.html*" }) }
 # Counted here: one object on its own has no Count in Windows PowerShell.
 function DevToolsCount { @(DevToolsPages).Count }
 function PageWithUrl([string]$url) { @(Pages | Where-Object { $_.url -eq $url })[0] }
-# One question over the DevTools protocol to a socket of the port's, and its answer's result.
-function Cdp([string]$socketUrl, [string]$method, $params = @{}) {
-    $socket = New-Object System.Net.WebSockets.ClientWebSocket
-    $none = [Threading.CancellationToken]::None
-    try {
-        if (-not $socket.ConnectAsync([Uri]$socketUrl, $none).Wait(5000)) { return $null }
-        $text = @{ id = 1; method = $method; params = $params } | ConvertTo-Json -Compress -Depth 6
-        $request = [Text.Encoding]::UTF8.GetBytes($text)
-        if (-not $socket.SendAsync([ArraySegment[byte]]::new($request), "Text", $true, $none).Wait(5000)) { return $null }
-        $buffer = New-Object byte[] 65536
-        while ($true) {
-            $answer = New-Object IO.MemoryStream
-            do {
-                $receive = $socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), $none)
-                if (-not $receive.Wait(15000)) { return $null }
-                $answer.Write($buffer, 0, $receive.Result.Count)
-            } until ($receive.Result.EndOfMessage)
-            $message = [Text.Encoding]::UTF8.GetString($answer.ToArray()) | ConvertFrom-Json
-            if ($message.id -eq 1) { return $message.result }
-        }
-    } catch {
-        return $null
-    } finally {
-        $socket.Dispose()
-    }
-}
-function CdpBrowser([string]$method) { Cdp (Invoke-RestMethod "$debug/json/version" -TimeoutSec 5).webSocketDebuggerUrl $method }
 # What a script comes to in a page the port knows by this id: its value, or $null.
 function Evaluate([string]$targetId, [string]$script) {
     $result = Cdp "ws://127.0.0.1:$DebugPort/devtools/page/$targetId" "Runtime.evaluate" @{ expression = $script; awaitPromise = $true; returnByValue = $true }
@@ -382,7 +200,7 @@ try {
     $area = $closed.Page
     Check ($closed.Views -eq 1 -and -not $closed.Bar -and -not $closed.Splitter) "before they are opened, the page has its place to itself: $(ShowLayout $closed)"
     Check ((DevToolsCount) -eq 0) "and the port has no DevTools page"
-    Shot $frame "closed"
+    Shot $frame "closed.png"
 
     # F12 opens them, docked on the right at two fifths of the page's place.
     [void](Evaluate $firstPage.id "window.exodiumBefore = 1; 0")
@@ -395,7 +213,8 @@ try {
            $open.Bar.R -eq $area.R -and $open.Bar.T -eq $area.T -and $open.Bar.H -eq 24 -and $open.Bar.W -eq $wide -and
            $open.Panel.B -eq $area.B) "on the right of the page, with the splitter between them and their strip above: $(ShowLayout $open)"
     Check ([W]::Text((Control $client 1202)) -eq "DevTools") "the strip says what they are"
-    Shot $frame "docked-right"
+    Start-Sleep -Milliseconds 500  # drawn by then
+    Shot $frame "docked-right.png"
     Check (WaitFor { (DevToolsCount) -eq 1 } 10) "the port serves them as a page"
     $tools = @(DevToolsPages)[0]
     Check ($tools.url -eq "$debug/devtools/devtools_app.html?ws=127.0.0.1:$DebugPort/devtools/page/$($firstPage.id)") "for the page in the tab: $($tools.url)"
@@ -414,7 +233,7 @@ try {
     Check (WaitFor { (Layout $client).Bar.W -eq $wide + 100 } 5) "dragging the splitter sizes them: $(ShowLayout (Layout $client))"
     $dragged = Layout $client
     Check ($dragged.Page.R -eq $dragged.Splitter.L -and $dragged.Panel -and $dragged.Panel.R -eq $area.R) "and the page with them"
-    Check (WaitFor { [W]::Ini("$ini\winamp.ini", "devtools_width") -eq "$($wide + 100)" } 5) "winamp.ini keeps the width: '$([W]::Ini("$ini\winamp.ini", "devtools_width"))'"
+    Check (WaitFor { [W]::Ini("$ini\winamp.ini", "Exodium", "devtools_width") -eq "$($wide + 100)" } 5) "winamp.ini keeps the width: '$([W]::Ini("$ini\winamp.ini", "Exodium", "devtools_width"))'"
     # Past the page's least, they stop.
     DragSplitter $client -3000 0
     Check (WaitFor { (Layout $client).Page.W -eq 120 } 5) "the page keeps some of its place however far the splitter is dragged: $(ShowLayout (Layout $client))"
@@ -430,14 +249,16 @@ try {
     $high = [math]::Floor($area.H * 2 / 5)
     Check ($bottom.Page.T -eq $area.T -and $bottom.Page.R -eq $area.R -and $bottom.Page.B -eq $bottom.Splitter.T -and $bottom.Splitter.H -eq 5 -and
            $bottom.Splitter.B -eq $bottom.Bar.T -and $bottom.Panel.B -eq $area.B -and ($area.B - $bottom.Bar.T) -eq $high) "under the page, across its width: $(ShowLayout $bottom)"
-    Check ([W]::Ini("$ini\winamp.ini", "devtools_dock") -eq "bottom") "winamp.ini keeps the side: '$([W]::Ini("$ini\winamp.ini", "devtools_dock"))'"
-    Shot $frame "docked-bottom"
+    Check ([W]::Ini("$ini\winamp.ini", "Exodium", "devtools_dock") -eq "bottom") "winamp.ini keeps the side: '$([W]::Ini("$ini\winamp.ini", "Exodium", "devtools_dock"))'"
+    Start-Sleep -Milliseconds 500  # drawn by then
+    Shot $frame "docked-bottom.png"
     DragSplitter $client 0 -50
     Check (WaitFor { $l = Layout $client; ($area.B - $l.Bar.T) -eq $high + 50 } 5) "there the splitter sizes them by their height: $(ShowLayout (Layout $client))"
     ClickBar $client $BarLeft
     Check (WaitFor { $l = Layout $client; $l.Panel -and $l.Bar.L -eq $area.L -and $l.Bar.W -eq 360 -and $l.Splitter.L -eq $l.Bar.R -and $l.Page.L -eq $l.Splitter.R -and $l.Page.R -eq $area.R } 5) "on the left, at the width they had on the right: $(ShowLayout (Layout $client))"
     Check ((DevToolsCount) -eq 1 -and @(DevToolsPages)[0].id -eq $tools.id) "they are the same DevTools wherever they are docked"
-    Shot $frame "docked-left"
+    Start-Sleep -Milliseconds 500  # drawn by then
+    Shot $frame "docked-left.png"
     ClickBar $client $BarRight
     [void](WaitFor { $l = Layout $client; $l.Panel -and $l.Bar.R -eq $area.R -and $l.Bar.W -eq 360 } 5)
 
@@ -493,10 +314,10 @@ try {
     # Ctrl with + makes them larger, which is their webview's zoom, and Ctrl+0 normal again.
     $toolsScale = Evaluate $tools.id "devicePixelRatio"
     PressInView $client $toolsKeys 0xBB @($VK_CONTROL)  # VK_OEM_PLUS
-    Check (WaitFor { [W]::Ini("$ini\winamp.ini", "devtools_zoom") -eq "110" } 5) "Ctrl with + in the DevTools makes them larger, which winamp.ini keeps: '$([W]::Ini("$ini\winamp.ini", "devtools_zoom"))'"
+    Check (WaitFor { [W]::Ini("$ini\winamp.ini", "Exodium", "devtools_zoom") -eq "110" } 5) "Ctrl with + in the DevTools makes them larger, which winamp.ini keeps: '$([W]::Ini("$ini\winamp.ini", "Exodium", "devtools_zoom"))'"
     Check (WaitFor { [math]::Abs((Evaluate $tools.id "devicePixelRatio") / $toolsScale - 1.1) -lt 0.01 } 5) "by a tenth: $(Evaluate $tools.id 'devicePixelRatio') from $toolsScale"
     PressInView $client $toolsKeys 0x30 @($VK_CONTROL)  # 0
-    Check (WaitFor { [W]::Ini("$ini\winamp.ini", "devtools_zoom") -eq "100" -and [math]::Abs((Evaluate $tools.id "devicePixelRatio") - $toolsScale) -lt 0.01 } 5) "and Ctrl+0 puts them back: '$([W]::Ini("$ini\winamp.ini", "devtools_zoom"))', $(Evaluate $tools.id 'devicePixelRatio')"
+    Check (WaitFor { [W]::Ini("$ini\winamp.ini", "Exodium", "devtools_zoom") -eq "100" -and [math]::Abs((Evaluate $tools.id "devicePixelRatio") - $toolsScale) -lt 0.01 } 5) "and Ctrl+0 puts them back: '$([W]::Ini("$ini\winamp.ini", "Exodium", "devtools_zoom"))', $(Evaluate $tools.id 'devicePixelRatio')"
     PressInView $client $toolsKeys $VK_F12
     Check (WaitFor { (DevToolsCount) -eq 1 -and -not (Layout $client).Bar } 10) "and F12 there closes them"
     # Closed from the window if that didn't, for the checks that follow.
@@ -585,9 +406,8 @@ try {
 finally {
     QuitWinamp $p
 }
-Check ($p.ExitCode -eq 0) ("Winamp exited cleanly: exit code 0x{0:X8}" -f $p.ExitCode)
 Check (WaitFor { -not (PortOpen) } 10) "and left no browser behind with the port open"
-Check ([W]::Ini("$ini\winamp.ini", "devtools_dock") -eq "right" -and [W]::Ini("$ini\winamp.ini", "devtools_width") -eq "360") "winamp.ini has them on the right, 360 wide: '$([W]::Ini("$ini\winamp.ini", "devtools_dock"))', '$([W]::Ini("$ini\winamp.ini", "devtools_width"))'"
+Check ([W]::Ini("$ini\winamp.ini", "Exodium", "devtools_dock") -eq "right" -and [W]::Ini("$ini\winamp.ini", "Exodium", "devtools_width") -eq "360") "winamp.ini has them on the right, 360 wide: '$([W]::Ini("$ini\winamp.ini", "Exodium", "devtools_dock"))', '$([W]::Ini("$ini\winamp.ini", "Exodium", "devtools_width"))'"
 
 # The next start has them where they were left; and with their DevTools open, Winamp closes cleanly.
 $p = StartWinamp
@@ -643,7 +463,6 @@ try {
 finally {
     QuitWinamp $p
 }
-Check ($p.ExitCode -eq 0) ("Winamp exited cleanly with DevTools open: exit code 0x{0:X8}" -f $p.ExitCode)
 Check (WaitFor { -not (PortOpen) } 10) "and left no browser behind"
 $logFile = "$wa\Plugins\exodium_data\exodium.log"
 $logText = if (Test-Path $logFile) { [IO.File]::ReadAllText($logFile, [Text.Encoding]::Unicode) } else { "" }

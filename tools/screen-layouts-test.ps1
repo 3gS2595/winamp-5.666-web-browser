@@ -38,85 +38,14 @@ if (-not $OnScreen -and -not $OnOwnDesktop) {
     exit $LASTEXITCODE
 }
 
-Add-Type @"
-using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class W {
-    public delegate bool EnumProc(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
-    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
-    [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
-    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string className, string title);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    public static extern bool WritePrivateProfileString(string section, string key, string value, string file);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    static extern uint GetPrivateProfileString(string section, string key, string fallback, StringBuilder value, uint size, string file);
-    public static string Setting(string section, string key, string file) { var s = new StringBuilder(256); GetPrivateProfileString(section, key, "", s, 256, file); return s.ToString(); }
-    [StructLayout(LayoutKind.Sequential)]
-    struct COPYDATASTRUCT { public IntPtr dwData; public int cbData; public IntPtr lpData; }
-    public static string ClassOf(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
-    public static string TextOf(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
-    public static List<IntPtr> TopWindows(uint pid) {
-        var found = new List<IntPtr>();
-        EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) found.Add(h); return true; }, IntPtr.Zero);
-        return found;
-    }
-    // The plugin's message-only window in that process.
-    public static IntPtr MessageWindow(string className, uint pid) {
-        IntPtr after = IntPtr.Zero;
-        while (true) {
-            after = FindWindowExW((IntPtr)(-3), after, className, null);
-            if (after == IntPtr.Zero) return IntPtr.Zero;
-            uint p; GetWindowThreadProcessId(after, out p);
-            if (p == pid) return after;
-        }
-    }
-    public static long Command(IntPtr window, string text) {
-        byte[] bytes = Encoding.Unicode.GetBytes(text);
-        IntPtr data = Marshal.AllocHGlobal(Math.Max(2, bytes.Length));
-        Marshal.Copy(bytes, 0, data, bytes.Length);
-        var copy = new COPYDATASTRUCT { dwData = (IntPtr)0x534C5431, cbData = bytes.Length, lpData = data };
-        IntPtr block = Marshal.AllocHGlobal(Marshal.SizeOf(copy));
-        Marshal.StructureToPtr(copy, block, false);
-        try { return SendMessageW(window, 0x4A, IntPtr.Zero, block).ToInt64(); }
-        finally { Marshal.FreeHGlobal(block); Marshal.FreeHGlobal(data); }
-    }
-}
-"@
+. "$PSScriptRoot\test-common.ps1"
 
-$failures = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { "  PASS  $what" } else { "  FAIL  $what"; $script:failures++ }
-}
-function WaitFor([scriptblock]$cond, [int]$seconds = 20) {
-    $until = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $until) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 100 }
-    return [bool](& $cond)
-}
-function Menu([int]$id) { [void][W]::SendMessageW($script:main, 0x111, [IntPtr]$id, [IntPtr]::Zero); Start-Sleep -Milliseconds 200 }
-$DoubleSize = 40165; $AlwaysOnTop = 40019; $Equalizer = 40036; $Stop = 40047 # Winamp's menu commands
+function Menu([int]$id) { WinampCommand $script:main $id; Start-Sleep -Milliseconds 200 }
+$DoubleSize = 40165; $AlwaysOnTop = 40019; $Equalizer = 40036 # Winamp's menu commands
 
 # ---- The scratch Winamp
 
-if (-not (Test-Path "$wa\winamp.exe")) {
-    "Copying $WinampDir to $wa ..."
-    # Left out: Exodium (its browser and its data), and the plug-ins that play a sound at
-    # start-up, take global keys, or report crashes by mail.
-    $skipDirs = @("$WinampDir\Plugins\exodium_data", "$WinampDir\wv2_userdata")
-    robocopy $WinampDir $wa /E /XD $skipDirs /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll "gen_browser.dll*" "in_exodium.dll*" "exodium_*" "*.bak" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-}
-Set-Content -Path "$wa\paths.ini" -Value "[Winamp]`r`ninidir=$ini" -Encoding ascii
+if (-not (Test-Path "$wa\winamp.exe")) { CopyWinamp }
 Copy-Item $PluginPath "$wa\Plugins\gen_screen_layouts.dll" -Force
 $bin = Split-Path -Parent (Resolve-Path $PluginPath).Path
 $withBrowser = (Test-Path "$bin\gen_browser.dll") -and (Test-Path "$bin\WebView2Loader.dll")
@@ -132,37 +61,28 @@ $winampIni = Join-Path $ini "winamp.ini"
 # Winamp's windows open where `places` says.
 function FreshSettings([hashtable]$places) {
     Remove-Item $ini -Recurse -Force -ErrorAction SilentlyContinue
-    robocopy $SettingsDir $ini /E /XF "*.bak" "*.dmp" "report.zip" /XD wavecache /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-    [IO.File]::WriteAllLines((Join-Path $ini "winamp.m3u8"), @("#EXTM3U"), (New-Object Text.UTF8Encoding($true)))
-    Remove-Item (Join-Path $ini "Winamp.m3u") -ErrorAction SilentlyContinue
+    CopySettings
+    WriteWinampPlaylist
     Remove-Item $layoutsFile -ErrorAction SilentlyContinue
     # The library doesn't go looking through the user's music folders.
-    [void][W]::WritePrivateProfileString("gen_ml_config", "bgrescan_do", "0", (Join-Path $ini "Plugins\gen_ml.ini"))
-    foreach ($key in $places.Keys) { [void][W]::WritePrivateProfileString("Winamp", $key, "$($places[$key])", $winampIni) }
-    foreach ($key in "eq_open", "pe_open", "mw_open", "snap") { [void][W]::WritePrivateProfileString("Winamp", $key, "1", $winampIni) }
-    [void][W]::WritePrivateProfileString("Winamp", "minimized", "0", $winampIni)
+    WriteIni "$ini\Plugins\gen_ml.ini" "gen_ml_config" @{ bgrescan_do = 0 }
+    WriteIni $winampIni "Winamp" $places
+    WriteIni $winampIni "Winamp" @{ eq_open = 1; pe_open = 1; mw_open = 1; snap = 1; minimized = 0 }
 }
 
 $script:proc = $null
-function StartWinamp {
-    $script:proc = Start-Process "$wa\winamp.exe" -ArgumentList "/CLASS=$Instance" -PassThru
-    if (-not (WaitFor { [W]::TopWindows([uint32]$script:proc.Id) | Where-Object { [W]::ClassOf($_) -eq $Instance } } 30)) { throw "Winamp didn't start" }
-    $script:main = [W]::TopWindows([uint32]$script:proc.Id) | Where-Object { [W]::ClassOf($_) -eq $Instance } | Select-Object -First 1
+function StartWithPlugin {
+    $script:proc = StartWinamp
+    $script:main = MainWindow $script:proc
     [void](WaitFor { $script:plugin = [W]::MessageWindow("ScreenLayoutsHost", [uint32]$script:proc.Id); $script:plugin -ne [IntPtr]::Zero } 20)
-    if ([int64][W]::SendMessageW($script:main, 0x400, [IntPtr]::Zero, [IntPtr]104) -ne 0) { Menu $Stop } # IPC_ISPLAYING
+    KeepQuiet $script:main
     # The plugin's first look that does anything is its second, a second after it starts.
     Start-Sleep -Milliseconds 2000
-}
-function StopWinamp {
-    [void][W]::PostMessageW($script:main, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
-    $exited = $script:proc.WaitForExit(30000)
-    if (-not $exited) { $script:proc.Kill(); return $null }
-    return $script:proc.ExitCode
 }
 
 # ---- The plugin's commands, and what it sees
 
-function Cmd([string[]]$parts) { [W]::Command($script:plugin, ($parts -join "`t")) }
+function Cmd([string[]]$parts) { [W]::SendData($script:plugin, 0x534C5431, ($parts -join "`t")) }
 # A screen change is acted on at the second look that sees it.
 function Looks { [void](Cmd "look"); [void](Cmd "look"); [void](Cmd "look") }
 # Winamp's windows as the plugin sees them: handle, name, whether it has a place, the place.
@@ -206,15 +126,15 @@ $SmallScreen = 1280, 720
 
 FreshSettings @{ wx = 100; wy = 100; eq_wx = 100; eq_wy = 332; pe_wx = 30000; pe_wy = 100; dsize = 1 }
 "Starting Winamp ..."
-StartWinamp
+StartWithPlugin
 Check ($script:plugin -ne [IntPtr]::Zero) "the plugin is loaded (its window is there)"
-if ($script:plugin -eq [IntPtr]::Zero) { [void](StopWinamp); "stopping"; exit 1 }
+if ($script:plugin -eq [IntPtr]::Zero) { [void](QuitWinamp $script:proc); "stopping"; exit 1 }
 [void](Windows)
-if ($script:screens -notmatch '^(\d+)x(\d+)@0,0$') { [void](StopWinamp); "The test needs one screen; Winamp sees '$script:screens'."; exit 1 }
+if ($script:screens -notmatch '^(\d+)x(\d+)@0,0$') { [void](QuitWinamp $script:proc); "The test needs one screen; Winamp sees '$script:screens'."; exit 1 }
 $real = [int]$Matches[1], [int]$Matches[2]
 $realName = $script:screens
-if ($real[0] -lt 1600 -or $real[1] -lt 1000) { [void](StopWinamp); "The test needs a screen of 1600x1000 or more; this one is $($real -join 'x')."; exit 1 }
-$library = [W]::TopWindows([uint32]$script:proc.Id) | Where-Object { [W]::ClassOf($_) -eq "Winamp Gen" -and [W]::TextOf($_) -eq "Winamp Library" } | Select-Object -First 1
+if ($real[0] -lt 1600 -or $real[1] -lt 1000) { [void](QuitWinamp $script:proc); "The test needs a screen of 1600x1000 or more; this one is $($real -join 'x')."; exit 1 }
+$library = LibraryWindow $script:proc
 $libraryName = if ($library) { (WindowOf $library).name } else { "" }
 "  the screen is $realName; the library is '$libraryName'"
 
@@ -265,7 +185,7 @@ Check ([W]::IsWindowVisible((Window "eq").handle)) "the equalizer is open again"
 Same (Arrangement) $onReal "it opens where it was left on the real screen"
 
 "Winamp's own laying out when Windows says the screen changed"
-[void][W]::SendMessageW($script:main, 0x7E, [IntPtr]32, [IntPtr](($real[1] -shl 16) -bor $real[0])) # WM_DISPLAYCHANGE
+[void][W]::SendMessageP($script:main, 0x7E, [IntPtr]32, [IntPtr](($real[1] -shl 16) -bor $real[0])) # WM_DISPLAYCHANGE
 Start-Sleep -Milliseconds 800
 Looks
 Same (Arrangement) $onReal "leaves everything where it is"
@@ -273,22 +193,19 @@ Same (Arrangement) $onReal "leaves everything where it is"
 "Winamp closed on the smaller screen, and started on the real one"
 [void](Cmd "screens", "$($SmallScreen[0])", "$($SmallScreen[1])"); Looks
 Same (Arrangement) $onSmall "(on the smaller screen, as it was left there)"
-$code = StopWinamp
-Check ($code -eq 0) "Winamp closes cleanly (exit code $code)"
-Check ([W]::Setting("Winamp", "wx", $winampIni) -eq "50" -and [W]::Setting("Winamp", "dsize", $winampIni) -eq "0") "winamp.ini has the smaller screen's places and single size (wx=$([W]::Setting('Winamp', 'wx', $winampIni)), dsize=$([W]::Setting('Winamp', 'dsize', $winampIni)))"
+QuitWinamp $script:proc
+Check ([W]::Ini($winampIni, "Winamp", "wx") -eq "50" -and [W]::Ini($winampIni, "Winamp", "dsize") -eq "0") "winamp.ini has the smaller screen's places and single size (wx=$([W]::Ini($winampIni, 'Winamp', 'wx')), dsize=$([W]::Ini($winampIni, 'Winamp', 'dsize')))"
 $kept = [IO.File]::ReadAllText($layoutsFile, [Text.Encoding]::Unicode)
 Check ($kept -match "arranged-for\t$($SmallScreen -join 'x')@0,0" -and $kept -match "layout\t$($SmallScreen -join 'x')@0,0\tsingle" -and $kept -match "layout\t$([regex]::Escape($realName))\tdouble") "the plugin's file has a layout for each screen, and which the windows are arranged for"
-StartWinamp
+StartWithPlugin
 [void](WaitFor { (Arrangement) -eq $onReal } 10)
 Same (Arrangement) $onReal "everything is where it was left on the real screen, at double size"
 
 "Started again on the same screen"
-$code = StopWinamp
-Check ($code -eq 0) "Winamp closes cleanly (exit code $code)"
-StartWinamp
+QuitWinamp $script:proc
+StartWithPlugin
 Same (Arrangement) $onReal "everything is where it was"
-$code = StopWinamp
-Check ($code -eq 0) "Winamp closes cleanly (exit code $code)"
+QuitWinamp $script:proc
 
 # ---- With Exodium: a browser window
 
@@ -297,14 +214,12 @@ if (-not $withBrowser) {
 } else {
     FreshSettings @{ wx = 100; wy = 100; eq_wx = 100; eq_wy = 332; pe_wx = 100; pe_wy = 564; dsize = 1 }
     Copy-Item "$bin\gen_browser.dll", "$bin\WebView2Loader.dll" "$wa\Plugins" -Force
-    foreach ($setting in @{ home_page = "about:blank"; bitwarden = "0"; restore_windows = "0" }.GetEnumerator()) {
-        [void][W]::WritePrivateProfileString("Exodium", $setting.Key, $setting.Value, $winampIni)
-    }
+    WriteIni $winampIni "Exodium" @{ home_page = "about:blank"; restore_windows = 0 }
     try {
         "Starting Winamp with Exodium ..."
-        StartWinamp
+        StartWithPlugin
         # A browser window is a frame nothing owns.
-        function BrowserFrames { @([W]::TopWindows([uint32]$script:proc.Id) | Where-Object { [W]::ClassOf($_) -eq "Winamp Gen" -and [W]::GetWindow($_, 4) -eq [IntPtr]::Zero }) }
+        function BrowserFrames { @([W]::TopLevel([uint32]$script:proc.Id) | Where-Object { [W]::Class($_) -eq "Winamp Gen" -and [W]::GetWindow($_, 4) -eq [IntPtr]::Zero }) }
         Check (WaitFor { (BrowserFrames).Count -ge 1 } 30) "Exodium made its first window"
         $frame = (BrowserFrames)[0]
         [void][W]::ShowWindowAsync($frame, 8) # SW_SHOWNA
@@ -334,8 +249,7 @@ if (-not $withBrowser) {
         Looks
         Check ((PlaceText (Browser)) -eq "300,200 1200x700") "and put back, it goes where it was left on the real screen ($(PlaceText (Browser)))"
     } finally {
-        $code = StopWinamp
-        Check ($code -eq 0) "Winamp closes cleanly (exit code $code)"
+        QuitWinamp $script:proc
         RemoveBrowser
     }
 }

@@ -38,133 +38,14 @@ if (-not $OnScreen -and -not $OnOwnDesktop) {
     exit $LASTEXITCODE
 }
 
-if (-not (Test-Path "$wa\winamp.exe")) {
-    "Copying $WinampDir to $ScratchDir ..."
-    # As the smoke test: without the browser's data, and without the plugins that make a noise, reach outside or move windows.
-    $skipDirs = (Join-Path $WinampDir "Plugins\exodium_data"), (Join-Path $WinampDir "wv2_userdata")
-    robocopy $WinampDir $wa /E /XD $skipDirs /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll gen_screen_layouts.dll "gen_browser.dll*" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-    robocopy $SettingsDir $ini /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-    Set-Content -Path "$wa\paths.ini" -Value "[Winamp]`r`ninidir=$ini" -Encoding ascii
-}
-Copy-Item $PluginPath "$wa\Plugins\gen_browser.dll" -Force
-$loader = Join-Path (Split-Path -Parent $PluginPath) "WebView2Loader.dll"
-if (Test-Path $loader) { Copy-Item $loader "$wa\Plugins\WebView2Loader.dll" -Force }
-$opener = Join-Path (Split-Path -Parent $PluginPath) "exodium_open.exe"
-if (Test-Path $opener) { Copy-Item $opener "$wa\Plugins\exodium_open.exe" -Force }
-# Nothing here plays, so the visualizers' input plugin isn't wanted.
-Remove-Item "$wa\Plugins\in_exodium.dll", "$wa\Plugins\vis_probe.dll" -ErrorAction SilentlyContinue
+. "$PSScriptRoot\test-common.ps1"
 
-# A modest window place, and none of the settings of earlier runs.
-$iniText = [System.IO.File]::ReadAllText("$ini\winamp.ini")
-$iniText = [regex]::Replace($iniText, '(?ms)^\[EmbedWndExample\]\r?\n.*?(?=^\[|\z)', "[EmbedWndExample]`r`nxpos=100`r`nypos=90`r`nwidth=900`r`nheight=638`r`n")
-$iniText = [regex]::Replace($iniText, '(?ms)^\[Exodium\]\r?\n.*?(?=^\[|\z)', "")
-[System.IO.File]::WriteAllText("$ini\winamp.ini", $iniText)
+if (-not (Test-Path "$wa\winamp.exe")) { CopyWinamp; CopySettings }
+PutBrowserIn
+ResetBrowserSettings
 
-Add-Type @"
-using System;
-using System.Text;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-public static class W {
-    public delegate bool EnumProc(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")] public static extern IntPtr SendMessageSb(IntPtr h, uint m, IntPtr w, StringBuilder l);
-    [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr SendMessageP(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
-    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern bool WritePrivateProfileString(string section, string key, string value, string file);
-    [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool on);
-    [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] public static extern bool GetKeyboardState(byte[] state);
-    [DllImport("user32.dll")] public static extern bool SetKeyboardState(byte[] state);
-    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-    public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
-    public static string Title(IntPtr h) { var s = new StringBuilder(1024); GetWindowText(h, s, 1024); return s.ToString(); }
-    public static string Text(IntPtr h) { var s = new StringBuilder(4096); SendMessageSb(h, 0x000D, (IntPtr)4096, s); return s.ToString(); }
-    public static List<IntPtr> TopLevel(uint pid) {
-        var list = new List<IntPtr>();
-        EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) list.Add(h); return true; }, IntPtr.Zero);
-        return list;
-    }
-    public static List<IntPtr> Children(IntPtr parent) {
-        var list = new List<IntPtr>();
-        EnumChildWindows(parent, (h, l) => { list.Add(h); return true; }, IntPtr.Zero);
-        return list;
-    }
-}
-"@
-[void][W]::SetProcessDPIAware()
-$script:failures = 0
-
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { "  PASS  $what" } else { $script:failures++; "  FAIL  $what" }
-}
-function WaitFor([scriptblock]$cond, [int]$seconds = 30) {
-    $until = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $until) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 250 }
-    return $false
-}
-function ClientOf($frame) {
-    foreach ($c in [W]::Children($frame)) { if ([W]::Class($c) -eq "ExodiumClient") { return $c } }
-    return [IntPtr]::Zero
-}
-function Frames($procId) {
-    @([W]::TopLevel($procId) | Where-Object { [W]::Class($_) -eq "Winamp Gen" -and (ClientOf $_) -ne [IntPtr]::Zero })
-}
 function Shown($procId) { @(Frames $procId | Where-Object { [W]::IsWindowVisible($_) }) }
-function Control($client, [int]$id) {
-    foreach ($c in [W]::Children($client)) { if ([W]::GetParent($c) -eq $client -and [W]::GetDlgCtrlID($c) -eq $id) { return $c } }
-    return [IntPtr]::Zero
-}
-$TabBase = 0x8000 + 43
-function TabButtons($client) {
-    @([W]::Children($client) | Where-Object { [W]::GetParent($_) -eq $client -and [W]::GetDlgCtrlID($_) -ge $TabBase -and [W]::GetDlgCtrlID($_) -lt ($TabBase + 4096) } | Sort-Object { [W]::GetDlgCtrlID($_) })
-}
-function TabTexts($client) { @(TabButtons $client | ForEach-Object { [W]::Text($_) }) }
 function UrlOf($client) { [W]::Text((Control $client 1003)) }
-function Navigate($client, [string]$url) {
-    $edit = Control $client 1003
-    [void][W]::SendMessage($edit, 0x000C, [IntPtr]::Zero, $url)          # WM_SETTEXT
-    [void][W]::PostMessage($edit, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero)  # WM_KEYDOWN VK_RETURN
-}
-# As in the smoke test: keys held as far as the browser's thread can tell, and none other.
-function WithKeys($window, [int[]]$keys, [scriptblock]$action) {
-    $owner = [uint32]0
-    $thread = [W]::GetWindowThreadProcessId($window, [ref]$owner)
-    $me = [W]::GetCurrentThreadId()
-    [void][W]::AttachThreadInput($me, $thread, $true)
-    try {
-        $saved = New-Object byte[] 256
-        [void][W]::GetKeyboardState($saved)
-        $held = [byte[]]$saved.Clone()
-        foreach ($modifier in 0x10, 0x11, 0x12, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5) { $held[$modifier] = 0 }
-        foreach ($key in $keys) { $held[$key] = 0x80 }
-        [void][W]::SetKeyboardState($held)
-        try { & $action } finally { [void][W]::SetKeyboardState($saved) }
-    } finally {
-        [void][W]::AttachThreadInput($me, $thread, $false)
-    }
-}
-$VK_SHIFT = 0x10; $VK_CONTROL = 0x11
-# A key pressed in a browser window with modifiers held. The script block sees the variables
-# of WithKeys before this function's, so the key mustn't be called $key there.
-function PressKeys($client, [int[]]$mods, [int]$vk) {
-    WithKeys $client $mods { [void][W]::SendMessageP($client, 0x0100, [IntPtr]$vk, [IntPtr]::Zero) }  # WM_KEYDOWN
-}
 # Waits until the tab in view has stopped loading for a second: its reload button says reload,
 # not stop. A tab given its pages has its title from the start, and only takes Back and
 # Forward once it has made them its history and loaded the page it shows.
@@ -185,27 +66,11 @@ function Click($client, [int]$id) {
 function NewTab($client) {
     [void][W]::PostMessage($client, 0x0111, [IntPtr]1101, [IntPtr]::Zero)  # WM_COMMAND kIdNewTab
 }
-function ClickTab($button) {
-    [void][W]::PostMessage($button, 0x0201, [IntPtr]1, [IntPtr]0x000A000A)  # WM_LBUTTONDOWN at 10,10
-    [void][W]::PostMessage($button, 0x0202, [IntPtr]0, [IntPtr]0x000A000A)  # WM_LBUTTONUP
-    Start-Sleep -Milliseconds 300
-}
 function PlaceOf($frame) { $r = New-Object W+RECT; [void][W]::GetWindowRect($frame, [ref]$r); $r }
 # The browser window whose top left corner is there. Frames are listed from the front, so
 # the first of them is only the first window while it is the only one.
 function FrameAt($procId, [int]$left, [int]$top) {
     @(Frames $procId | Where-Object { $r = PlaceOf $_; $r.L -eq $left -and $r.T -eq $top })[0]
-}
-function StartWinamp {
-    $process = Start-Process "$wa\winamp.exe" -ArgumentList "/CLASS=$Instance" -PassThru
-    [void]$process.Handle
-    $process
-}
-function QuitWinamp($process) {
-    if ($process.HasExited) { return }
-    $main = @([W]::TopLevel([uint32]$process.Id) | Where-Object { [W]::Class($_) -eq $Instance })
-    if ($main.Count) { [void][W]::PostMessage($main[0], 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }  # WM_CLOSE
-    if (-not $process.WaitForExit(30000)) { Check $false "Winamp exits within 30 s; killing it"; $process.Kill(); $process.WaitForExit() }
 }
 $sessionFile = "$wa\Plugins\exodium_data\session.txt"
 function SessionLines { if (Test-Path $sessionFile) { @([IO.File]::ReadAllLines($sessionFile)) } else { @() } }
@@ -286,7 +151,6 @@ try {
 } catch { Check $false "the run went to its end: $_ at line $($_.InvocationInfo.ScriptLineNumber)" } finally {
     QuitWinamp $p
 }
-Check ($p.ExitCode -eq 0) ("Winamp exited cleanly: exit code 0x{0:X8}" -f $p.ExitCode)
 $atExit = WindowLines
 Check ($atExit.Count -eq 2 -and @($atExit | Where-Object { $_ -like "window`tnormal`t*" }).Count -eq 2) "as Winamp closed, the file kept both windows as on show: $($atExit -join ' | ')"
 $secondLine = @($atExit | Where-Object { $_ -like "window`tnormal`t300`t200`t*" })
@@ -397,7 +261,6 @@ try {
 } catch { Check $false "the run went to its end: $_ at line $($_.InvocationInfo.ScriptLineNumber)" } finally {
     QuitWinamp $p
 }
-Check ($p.ExitCode -eq 0) ("Winamp exited cleanly: exit code 0x{0:X8}" -f $p.ExitCode)
 Check ((WindowLines).Count -eq 2 -and @(WindowLines | Where-Object { $_ -like "window`tminimized`t100`t90`t*" }).Count -eq 1 -and
        @(WindowLines | Where-Object { $_ -like "window`tmaximized`t$($secondPlace.L)`t$($secondPlace.T)`t*" }).Count -eq 1) "the file kept both windows again, minimized and maximized, at the places they go back to: $((WindowLines) -join ' | ')"
 
@@ -431,7 +294,7 @@ if (Test-Path "$wa\Plugins\exodium_open.exe") {
 } else { "  SKIP  started from the Start menu's entry: no exodium_open.exe beside the plugin" }
 
 # ---- the fourth run, with the setting off: nothing comes back by itself, Ctrl+Shift+T brings it ----
-[void][W]::WritePrivateProfileString("Exodium", "restore_windows", "0", "$ini\winamp.ini")
+WriteIni "$ini\winamp.ini" "Exodium" @{ restore_windows = 0 }
 $p = StartWinamp
 $procId = [uint32]$p.Id
 try {
@@ -450,7 +313,6 @@ try {
 } catch { Check $false "the run went to its end: $_ at line $($_.InvocationInfo.ScriptLineNumber)" } finally {
     QuitWinamp $p
 }
-Check ($p.ExitCode -eq 0) ("Winamp exited cleanly: exit code 0x{0:X8}" -f $p.ExitCode)
 
 "=== session test: $($script:failures) failure(s) ==="
 exit $script:failures

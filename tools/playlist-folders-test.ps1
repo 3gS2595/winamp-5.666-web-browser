@@ -27,7 +27,6 @@ param(
 $ErrorActionPreference = "Stop"
 $wa = Join-Path $ScratchDir "Winamp"
 $ini = Join-Path $ScratchDir "settings"
-$shots = Join-Path $ScratchDir "shots"
 $media = Join-Path $ScratchDir "media"
 
 if (-not $OnScreen -and -not $OnOwnDesktop) {
@@ -35,173 +34,30 @@ if (-not $OnScreen -and -not $OnOwnDesktop) {
     exit $LASTEXITCODE
 }
 
-Add-Type -ReferencedAssemblies System.Drawing @"
-using System;
-using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class W {
-    public delegate bool EnumProc(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc p, IntPtr l);
-    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-    [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
-    public static extern IntPtr SendText(IntPtr h, uint m, IntPtr w, string l);
-    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
-    // Handled as sent (not through the thread's queue and its accelerators), without waiting.
-    [DllImport("user32.dll")] public static extern bool SendNotifyMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
-    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
-    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string className, string title);
-    public struct RECT { public int Left, Top, Right, Bottom; }
-    [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuStringW(IntPtr menu, uint item, StringBuilder s, int n, uint flags);
-    [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
-    public static string MenuText(IntPtr menu, int position) { var s = new StringBuilder(256); GetMenuStringW(menu, (uint)position, s, 256, 0x400); return s.ToString(); }
-    [StructLayout(LayoutKind.Sequential)]
-    struct COPYDATASTRUCT { public IntPtr dwData; public int cbData; public IntPtr lpData; }
-    public static string ClassOf(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
-    public static string TextOf(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
-    public static List<IntPtr> TopWindows(uint pid) {
-        var found = new List<IntPtr>();
-        EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) found.Add(h); return true; }, IntPtr.Zero);
-        return found;
-    }
-    public static List<IntPtr> Descendants(IntPtr parent) {
-        var found = new List<IntPtr>();
-        EnumChildWindows(parent, (h, l) => { found.Add(h); return true; }, IntPtr.Zero);
-        return found;
-    }
-    public static IntPtr ChildOfClass(IntPtr parent, string name) {
-        IntPtr found = IntPtr.Zero;
-        EnumChildWindows(parent, (h, l) => { if (ClassOf(h) == name) { found = h; return false; } return true; }, IntPtr.Zero);
-        return found;
-    }
-    // The plugin's message-only window in that process.
-    public static IntPtr MessageWindow(string className, uint pid) {
-        IntPtr after = IntPtr.Zero;
-        while (true) {
-            after = FindWindowExW((IntPtr)(-3), after, className, null);
-            if (after == IntPtr.Zero) return IntPtr.Zero;
-            uint p; GetWindowThreadProcessId(after, out p);
-            if (p == pid) return after;
-        }
-    }
-    public static long Command(IntPtr window, string text) {
-        byte[] bytes = Encoding.Unicode.GetBytes(text);
-        IntPtr data = Marshal.AllocHGlobal(Math.Max(2, bytes.Length));
-        Marshal.Copy(bytes, 0, data, bytes.Length);
-        var copy = new COPYDATASTRUCT { dwData = (IntPtr)0x50465431, cbData = bytes.Length, lpData = data };
-        IntPtr block = Marshal.AllocHGlobal(Marshal.SizeOf(copy));
-        Marshal.StructureToPtr(copy, block, false);
-        try { return SendMessageW(window, 0x4A, IntPtr.Zero, block).ToInt64(); }
-        finally { Marshal.FreeHGlobal(block); Marshal.FreeHGlobal(data); }
-    }
-    public static void Capture(IntPtr h, string path) {
-        RECT r; GetWindowRect(h, out r);
-        int width = Math.Max(1, r.Right - r.Left), height = Math.Max(1, r.Bottom - r.Top);
-        using (var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb))
-        using (var g = Graphics.FromImage(bitmap)) {
-            IntPtr dc = g.GetHdc();
-            bool ok = PrintWindow(h, dc, 2);
-            if (!ok) PrintWindow(h, dc, 0);
-            g.ReleaseHdc(dc);
-            bitmap.Save(path, ImageFormat.Png);
-        }
-    }
-}
-"@
-[void][W]::SetProcessDPIAware()
-
-$failures = 0
-function Check([bool]$ok, [string]$what) {
-    if ($ok) { "  PASS  $what" } else { "  FAIL  $what"; $script:failures++ }
-}
-function WaitFor([scriptblock]$cond, [int]$seconds = 20) {
-    $until = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $until) { if (& $cond) { return $true }; Start-Sleep -Milliseconds 100 }
-    return [bool](& $cond)
-}
-function Ipc($main, [int]$w, [int]$command) { [int64][W]::SendMessageW($main, 0x400, [IntPtr]$w, [IntPtr]$command) }
-function Shot($window, [string]$name) {
-    $path = Join-Path $shots $name
-    [W]::Capture($window, $path)
-    "        screenshot: $path"
-}
+. "$PSScriptRoot\test-common.ps1"
 
 # ---- The scratch Winamp
 
-if (-not (Test-Path "$wa\winamp.exe")) {
-    "Copying $WinampDir to $wa ..."
-    # Left out: Exodium (its browser and its data), and the plug-ins that play a sound at
-    # start-up, take global keys, report crashes by mail, or move Winamp's windows.
-    $skipDirs = @("$WinampDir\Plugins\exodium_data", "$WinampDir\wv2_userdata")
-    robocopy $WinampDir $wa /E /XD $skipDirs /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll gen_screen_layouts.dll "gen_browser.dll*" "in_exodium.dll*" "exodium_*" "*.bak" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-    robocopy $SettingsDir $ini /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-}
-Set-Content -Path "$wa\paths.ini" -Value "[Winamp]`r`ninidir=$ini" -Encoding ascii
+if (-not (Test-Path "$wa\winamp.exe")) { CopyWinamp; CopySettings }
 Copy-Item $PluginPath "$wa\Plugins\ml_playlist_folders.dll" -Force
-New-Item -ItemType Directory -Force $shots | Out-Null
 $foldersFile = Join-Path $ini "Plugins\ml\playlist_folders.txt"
 Remove-Item $foldersFile -ErrorAction SilentlyContinue
 
-# ---- Songs, silent ones (a hidden desktop doesn't hide sound)
+# ---- Songs
 
-$ffmpeg = "C:\ffmpeg\bin\ffmpeg.exe"
 if (-not (Test-Path "$media\done.txt")) {
     "Making silent test songs in $media ..."
     Remove-Item $media -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force $media | Out-Null
-    foreach ($n in 1..8) {
-        & $ffmpeg -hide_banner -loglevel error -y -f lavfi -t 3 -i "anullsrc=r=22050:cl=mono" -c:a libmp3lame -b:a 32k `
-            -metadata "title=Quiet $n" -metadata "artist=Nobody" "$media\quiet$n.mp3"
-    }
+    foreach ($n in 1..8) { MakeSong "$media\quiet$n.mp3" @{title = "Quiet $n"; artist = "Nobody"} }
     Set-Content "$media\done.txt" "made"
 }
 $song = 1..8 | ForEach-Object { "$media\quiet$_.mp3" }
 
 # ---- The library's playlists: the test's own, in place of the user's (in the copy)
 
-$playlistsDir = Join-Path $ini "Plugins\ml\playlists"
-function WriteLibrary([hashtable[]]$lists) {
-    New-Item -ItemType Directory -Force $playlistsDir | Out-Null
-    Get-ChildItem $playlistsDir -File | Remove-Item
-    $xml = "<?xml version=`"1.0`" encoding=`"UTF-16`"?><playlists playlists=`"$($lists.Count)`">"
-    foreach ($list in $lists) {
-        $lines = @("#EXTM3U")
-        foreach ($entry in $list.songs) { $lines += "#EXTINF:3,$([IO.Path]::GetFileNameWithoutExtension($entry))"; $lines += $entry }
-        [IO.File]::WriteAllLines((Join-Path $playlistsDir $list.file), $lines, (New-Object Text.UTF8Encoding($true)))
-        $xml += "<playlist filename=`"$($list.file)`" title=`"$($list.title)`" id=`"{$([guid]::NewGuid().ToString().ToUpper())}`" songs=`"$($list.songs.Count)`" seconds=`"$(3 * $list.songs.Count)`"/>"
-    }
-    $xml += "</playlists>"
-    [IO.File]::WriteAllText((Join-Path $playlistsDir "playlists.xml"), $xml, (New-Object Text.UnicodeEncoding($false, $true)))
-}
-function SetLibraryIni([string]$lastView) {
-    $file = Join-Path $ini "Plugins\gen_ml.ini"
-    $lines = [IO.File]::ReadAllLines($file, [Text.Encoding]::Default) | Where-Object { $_ -notmatch '^(last_view|bgrescan_do|visible)=' }
-    $lines = @($lines[0], "last_view=$lastView", "bgrescan_do=0", "visible=1") + ($lines | Select-Object -Skip 1)
-    [IO.File]::WriteAllLines($file, $lines, [Text.Encoding]::Default)
-}
 function LastView {
     $line = [IO.File]::ReadAllLines((Join-Path $ini "Plugins\gen_ml.ini"), [Text.Encoding]::UTF8) | Where-Object { $_ -match '^last_view=' } | Select-Object -First 1
     if ($line) { $line.Substring(10) } else { "" }
-}
-function WriteWinampPlaylist {
-    [IO.File]::WriteAllLines((Join-Path $ini "winamp.m3u8"), @("#EXTM3U", $song[7]), (New-Object Text.UTF8Encoding($true)))
-    Remove-Item (Join-Path $ini "Winamp.m3u") -ErrorAction SilentlyContinue
-    [IO.File]::WriteAllText((Join-Path $ini "gen_jumpex.m3u8"), "#EXTM3U`r`n")
 }
 
 WriteLibrary @(
@@ -210,29 +66,20 @@ WriteLibrary @(
     @{file = "plfC003.m3u8"; title = "Charlie"; songs = @($song[3])},
     @{file = "plfD004.m3u8"; title = "Delta"; songs = @($song[4], $song[5])},
     @{file = "plfE005.m3u8"; title = "Echo"; songs = @($song[6])})
-SetLibraryIni "Playlists/Alpha"
-WriteWinampPlaylist
+OpenLibraryOn "Playlists/Alpha"
+WriteWinampPlaylist $song[7]
 
 # ---- Running it
 
 $script:proc = $null
-function StartWinamp {
-    $script:proc = Start-Process "$wa\winamp.exe" -ArgumentList "/CLASS=$Instance" -PassThru
-    if (-not (WaitFor { [W]::TopWindows([uint32]$script:proc.Id) | Where-Object { [W]::ClassOf($_) -eq $Instance } } 30)) { throw "Winamp didn't start" }
-    $script:main = [W]::TopWindows([uint32]$script:proc.Id) | Where-Object { [W]::ClassOf($_) -eq $Instance } | Select-Object -First 1
-    [void](WaitFor { $script:library = [W]::TopWindows([uint32]$script:proc.Id) | Where-Object { [W]::ClassOf($_) -eq "Winamp Gen" -and [W]::TextOf($_) -eq "Winamp Library" } | Select-Object -First 1; $script:library } 20)
+function StartWithPlugin {
+    $script:proc = StartWinamp
+    $script:main = MainWindow $script:proc
+    [void](WaitFor { $script:library = LibraryWindow $script:proc; $script:library } 20)
     [void](WaitFor { $script:plugin = [W]::MessageWindow("PlaylistFoldersHost", [uint32]$script:proc.Id); $script:plugin -ne [IntPtr]::Zero } 20)
+    KeepQuiet $script:main
 }
-function StopWinamp {
-    [void][W]::PostMessageW($script:main, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
-    $exited = $script:proc.WaitForExit(30000)
-    if (-not $exited) { $script:proc.Kill(); return $null }
-    return $script:proc.ExitCode
-}
-function KeepQuiet {
-    if ((Ipc $script:main 0 104) -ne 0) { [void][W]::SendMessageW($script:main, 0x111, [IntPtr]40047, [IntPtr]::Zero) }
-}
-function Cmd([string[]]$parts) { [W]::Command($script:plugin, ($parts -join "`t")) }
+function Cmd([string[]]$parts) { [W]::SendData($script:plugin, 0x50465431, ($parts -join "`t")) }
 function Tree {
     $file = Join-Path $ScratchDir "tree.txt"
     Remove-Item $file -ErrorAction SilentlyContinue
@@ -249,22 +96,22 @@ function TreeIs([string[]]$expected, [string]$what) {
 }
 # The plugin's view of a folder, in the library: a dialog with its New Folder button (1004).
 function FolderView {
-    foreach ($w in [W]::Descendants($script:library)) {
-        if ([W]::ClassOf($w) -eq "#32770") {
+    foreach ($w in [W]::Children($script:library)) {
+        if ([W]::Class($w) -eq "#32770") {
             $button = [W]::GetDlgItem($w, 1004)
-            if ($button -ne [IntPtr]::Zero -and [W]::TextOf($button) -eq "New Folder" -and [W]::IsWindowVisible($w)) { return $w }
+            if ($button -ne [IntPtr]::Zero -and [W]::Title($button) -eq "New Folder" -and [W]::IsWindowVisible($w)) { return $w }
         }
     }
     return [IntPtr]::Zero
 }
 # ml_playlists' view of a playlist (its list is 1012), as shown.
 function PlaylistView {
-    [W]::Descendants($script:library) | Where-Object { [W]::ClassOf($_) -eq "#32770" -and [W]::GetDlgItem($_, 1012) -ne [IntPtr]::Zero -and [W]::IsWindowVisible($_) } | Select-Object -First 1
+    [W]::Children($script:library) | Where-Object { [W]::Class($_) -eq "#32770" -and [W]::GetDlgItem($_, 1012) -ne [IntPtr]::Zero -and [W]::IsWindowVisible($_) } | Select-Object -First 1
 }
 # A dialog ml_playlists shows (it's owned by the library, so a window of the process of its own).
 function Dialog([string]$title) {
-    [W]::TopWindows([uint32]$script:proc.Id) | Where-Object { [W]::ClassOf($_) -eq "#32770" -and [W]::IsWindowVisible($_) -and (-not $title -or [W]::TextOf($_) -like $title) -and
-        @([W]::Descendants($_) | Where-Object { [W]::ClassOf($_) -eq "Button" }).Count -gt 0 } | Select-Object -First 1
+    [W]::TopLevel([uint32]$script:proc.Id) | Where-Object { [W]::Class($_) -eq "#32770" -and [W]::IsWindowVisible($_) -and (-not $title -or [W]::Title($_) -like $title) -and
+        @([W]::Children($_) | Where-Object { [W]::Class($_) -eq "Button" }).Count -gt 0 } | Select-Object -First 1
 }
 
 if ($RealPlaylists) {
@@ -273,11 +120,10 @@ if ($RealPlaylists) {
     Copy-Item "$SettingsDir\Plugins\ml\playlists\*" $playlistsDir -Force
     $xml = [IO.File]::ReadAllText((Join-Path $playlistsDir "playlists.xml"), [Text.Encoding]::Unicode)
     $titles = @([regex]::Matches($xml, 'title="([^"]*)"') | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value) })
-    SetLibraryIni "Playlists"
+    OpenLibraryOn "Playlists"
     "Starting Winamp with the user's $($titles.Count) playlists ..."
     $started = Get-Date
-    StartWinamp
-    KeepQuiet
+    StartWithPlugin
     [void](WaitFor { (Cmd "selected") -ne 0 } 15)
     "        the library was there $([int]((Get-Date) - $started).TotalMilliseconds) ms after starting Winamp"
     Check ((Cmd "playlistcount") -eq $titles.Count) "the library has them all ($(Cmd "playlistcount"))"
@@ -295,11 +141,9 @@ if ($RealPlaylists) {
     [void](Cmd "select", $titles[0])
     $before = Tree
     Shot $script:library "real-1-folders.png"
-    $code = StopWinamp
-    Check ($code -eq 0) "Winamp closes cleanly (exit code $code)"
+    QuitWinamp $script:proc
     $started = Get-Date
-    StartWinamp
-    KeepQuiet
+    StartWithPlugin
     [void](WaitFor { (Cmd "selected") -ne 0 } 15)
     "        the library was there $([int]((Get-Date) - $started).TotalMilliseconds) ms after starting Winamp"
     $after = Tree
@@ -309,19 +153,17 @@ if ($RealPlaylists) {
     $reread = [IO.File]::ReadAllText((Join-Path $playlistsDir "playlists.xml"), [Text.Encoding]::Unicode)
     Check ($reread -eq $xml) "ml_playlists' own list of playlists is as it was (the plugin never changes it)"
     Shot $script:library "real-2-after-restart.png"
-    $code = StopWinamp
-    Check ($code -eq 0) "Winamp closes cleanly (exit code $code)"
+    QuitWinamp $script:proc
     ""
     if ($failures) { "$failures FAILED" } else { "all passed" }
     exit $failures
 }
 
 "Starting Winamp ..."
-StartWinamp
-KeepQuiet
+StartWithPlugin
 Check ($null -ne $script:library) "the library is open"
 Check ($script:plugin -ne [IntPtr]::Zero) "the plugin is loaded (its window is there)"
-if ($script:plugin -eq [IntPtr]::Zero) { [void](StopWinamp); "stopping"; exit 1 }
+if ($script:plugin -eq [IntPtr]::Zero) { [void](QuitWinamp $script:proc); "stopping"; exit 1 }
 Check ((Cmd "playlistcount") -eq 5) "the library has the test's 5 playlists"
 TreeIs @("Playlists", "  Alpha", "  Bravo", "  Charlie", "  Delta", "  Echo") "with no folders yet, the tree is as without the plugin"
 Check (WaitFor { (Cmd "selected") -eq (Cmd "idof", "Alpha") -and $null -ne (PlaylistView) } 10) "the library opens on Alpha, with ml_playlists' view of it (picked $(Cmd "selected"), Alpha is $(Cmd "idof", "Alpha"))"
@@ -388,25 +230,25 @@ $view = FolderView
 Check ($view -ne [IntPtr]::Zero) "it has a view of its own"
 if ($view -ne [IntPtr]::Zero) {
     $list = [W]::GetDlgItem($view, 1001)
-    Check ([int64][W]::SendMessageW($list, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero) -eq 3) "listing what's in it: Classic, Bravo, Alpha"
-    Check ([W]::TextOf([W]::GetDlgItem($view, 1005)) -eq "1 folder, 3 playlists, 5 songs [0:15]") "with its totals ($([W]::TextOf([W]::GetDlgItem($view, 1005))))"
+    Check ([int64][W]::SendMessageP($list, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero) -eq 3) "listing what's in it: Classic, Bravo, Alpha"
+    Check ([W]::Title([W]::GetDlgItem($view, 1005)) -eq "1 folder, 3 playlists, 5 songs [0:20]") "with its totals ($([W]::Title([W]::GetDlgItem($view, 1005))))"
     Shot $script:library "3-folder-view.png"
-    [void][W]::SendMessageW($script:main, 0x400, [IntPtr]::Zero, [IntPtr]101) # IPC_DELETE: Winamp's playlist emptied
-    [void][W]::SendMessageW([W]::GetDlgItem($view, 1002), 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) # BM_CLICK on Play
-    Check (WaitFor { (Ipc $script:main 0 124) -eq 5 } 5) "Play puts the folder's 5 songs in Winamp's playlist (it has $(Ipc $script:main 0 124))"
-    Check (WaitFor { (Ipc $script:main 0 104) -eq 1 } 5) "and plays them"
-    KeepQuiet
+    [void](Ipc $script:main 0 101) # IPC_DELETE: Winamp's playlist emptied
+    [void][W]::SendMessageP([W]::GetDlgItem($view, 1002), 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) # BM_CLICK on Play
+    Check (WaitFor { (PlaylistLength $script:main) -eq 5 } 5) "Play puts the folder's 5 songs in Winamp's playlist (it has $(PlaylistLength $script:main))"
+    Check (WaitFor { (WinampPlaying $script:main) -eq 1 } 5) "and plays them"
+    KeepQuiet $script:main
 }
 
 "New playlist in a folder"
 [void](Cmd "newplaylisthere", "$chill")
 $asked = $null
 [void](WaitFor { $script:asked = Dialog; $null -ne $script:asked } 5)
-Check ($null -ne $asked) "ml_playlists asks for the new playlist's name ($(if ($asked) { [W]::TextOf($asked) }))"
+Check ($null -ne $asked) "ml_playlists asks for the new playlist's name ($(if ($asked) { [W]::Title($asked) }))"
 if ($asked) {
     $edit = [W]::ChildOfClass($asked, "Edit")
-    [void][W]::SendText($edit, 0x0C, [IntPtr]::Zero, "Foxtrot") # WM_SETTEXT
-    [void][W]::PostMessageW($asked, 0x111, [IntPtr]1, [IntPtr]::Zero) # IDOK
+    [void][W]::SendMessage($edit, 0x0C, [IntPtr]::Zero, "Foxtrot") # WM_SETTEXT
+    [void][W]::PostMessage($asked, 0x111, [IntPtr]1, [IntPtr]::Zero) # IDOK
     Check (WaitFor { (Tree) -match "Chill \[folder[^\]]*\]\n    Foxtrot" } 5) "and it is made in the folder"
 }
 
@@ -419,14 +261,12 @@ $before = Tree
 Shot $script:library "4-before-restart.png"
 
 "Closing and starting again"
-$code = StopWinamp
-Check ($code -eq 0) "Winamp closes cleanly (exit code $code)"
+QuitWinamp $script:proc
 $saved = if (Test-Path $foldersFile) { [IO.File]::ReadAllText($foldersFile) } else { "" }
 Check ($saved -match "folder\t$rock\t0\t1\tRock" -and $saved -match "folder\t$chill\t0\t0\tChill") "the folders are kept, Rock open, Chill shut"
 Check ($saved -match "playlist\t$rock\tplfb002\.m3u8") "with the playlists in them"
 Check ((LastView) -eq "Playlists/PlaylistFolder$rock/Bravo") "the library remembers the playlist picked, by its folder's lasting name ($(LastView))"
-StartWinamp
-KeepQuiet
+StartWithPlugin
 $after = Tree
 Check ($after -eq $before) "after a restart, the tree is as it was"
 if ($after -ne $before) { "        got:"; ShowTree $after; "        wanted:"; ShowTree $before }
@@ -441,10 +281,10 @@ $confirm = $null
 [void](WaitFor { $script:confirm = Dialog; $null -ne $script:confirm } 5)
 Check ($null -ne $confirm) "ml_playlists asks before deleting it"
 if ($confirm) {
-    "        (asked: '$([W]::TextOf($confirm))', buttons: $(([W]::Descendants($confirm) | Where-Object { [W]::ClassOf($_) -eq "Button" } | ForEach-Object { "$([W]::GetDlgCtrlID($_))=$([W]::TextOf($_))" }) -join ", "))"
+    "        (asked: '$([W]::Title($confirm))', buttons: $(([W]::Children($confirm) | Where-Object { [W]::Class($_) -eq "Button" } | ForEach-Object { "$([W]::GetDlgCtrlID($_))=$([W]::Title($_))" }) -join ", "))"
     $yes = [W]::GetDlgItem($confirm, 6)
-    if ($yes -ne [IntPtr]::Zero) { [void][W]::PostMessageW($yes, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) } # BM_CLICK on Yes
-    else { [void][W]::PostMessageW($confirm, 0x111, [IntPtr]6, [IntPtr]::Zero) }
+    if ($yes -ne [IntPtr]::Zero) { [void][W]::PostMessage($yes, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) } # BM_CLICK on Yes
+    else { [void][W]::PostMessage($confirm, 0x111, [IntPtr]6, [IntPtr]::Zero) }
     Check (WaitFor { (Cmd "playlistcount") -eq 5 -and (Tree) -notmatch "Delta" } 5) "it is gone from the library and the tree ($(Cmd "playlistcount") playlists)"
     if ((Tree) -match "Delta") { ShowTree (Tree) }
     [void](Cmd "save")
@@ -453,17 +293,17 @@ if ($confirm) {
 
 "Menus"
 $tree = [W]::ChildOfClass($script:library, "SysTreeView32")
-function MenuWindows { @([W]::TopWindows([uint32]$script:proc.Id) | Where-Object { [W]::ClassOf($_) -eq "#32768" -and [W]::IsWindowVisible($_) }) }
-function MenuOf($window) { [IntPtr][W]::SendMessageW($window, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero) } # MN_GETHMENU
+function MenuWindows { @([W]::TopLevel([uint32]$script:proc.Id) | Where-Object { [W]::Class($_) -eq "#32768" -and [W]::IsWindowVisible($_) }) }
+function MenuOf($window) { [IntPtr][W]::SendMessageP($window, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero) } # MN_GETHMENU
 function MenuTexts($menu) { @(0..([W]::GetMenuItemCount($menu) - 1) | ForEach-Object { [W]::MenuText($menu, $_) }) }
 function Highlighted($menu) { 0..([W]::GetMenuItemCount($menu) - 1) | Where-Object { ([W]::GetMenuState($menu, $_, 0x400) -band 0x80) -ne 0 } | Select-Object -First 1 }
 # Down the menu with the keys, as far as that item, then Enter (or Right, for a submenu).
 function Choose($window, $menu, [int]$position, [int]$key = 0x0D) {
     for ($i = 0; $i -lt 30 -and (Highlighted $menu) -ne $position; $i++) {
-        [void][W]::PostMessageW($window, 0x100, [IntPtr]0x28, [IntPtr]::Zero); Start-Sleep -Milliseconds 80
+        [void][W]::PostMessage($window, 0x100, [IntPtr]0x28, [IntPtr]::Zero); Start-Sleep -Milliseconds 80
     }
     if ((Highlighted $menu) -ne $position) { return $false }
-    [void][W]::PostMessageW($window, 0x100, [IntPtr]$key, [IntPtr]::Zero)
+    [void][W]::PostMessage($window, 0x100, [IntPtr]$key, [IntPtr]::Zero)
     return $true
 }
 function OpenMenu([string]$on) {
@@ -472,13 +312,13 @@ function OpenMenu([string]$on) {
     [void](WaitFor { $script:menuWindow = MenuWindows | Select-Object -First 1; $null -ne $script:menuWindow } 5)
     $script:menuWindow
 }
-function TreeEdit { [W]::Descendants($tree) | Where-Object { [W]::ClassOf($_) -eq "Edit" -and [W]::IsWindowVisible($_) } | Select-Object -First 1 }
+function TreeEdit { [W]::Children($tree) | Where-Object { [W]::Class($_) -eq "Edit" -and [W]::IsWindowVisible($_) } | Select-Object -First 1 }
 function TypeName([string]$name) {
     $edit = $null
     [void](WaitFor { $script:edit = TreeEdit; $null -ne $script:edit } 5)
     if (-not $script:edit) { return $false }
-    [void][W]::SendText($script:edit, 0x0C, [IntPtr]::Zero, $name)
-    [void][W]::SendMessageW($tree, 0x1116, [IntPtr]::Zero, [IntPtr]::Zero) # TVM_ENDEDITLABELNOW, keeping it
+    [void][W]::SendMessage($script:edit, 0x0C, [IntPtr]::Zero, $name)
+    [void][W]::SendMessageP($tree, 0x1116, [IntPtr]::Zero, [IntPtr]::Zero) # TVM_ENDEDITLABELNOW, keeping it
     return $true
 }
 
@@ -520,7 +360,7 @@ if ($window) {
     [void](WaitFor { $script:confirm = Dialog "Delete Folder"; $null -ne $script:confirm } 5)
     Check ($null -ne $confirm) "Delete Folder asks first, as it has a playlist in it"
     if ($confirm) {
-        [void][W]::PostMessageW([W]::GetDlgItem($confirm, 6), 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
+        [void][W]::PostMessage([W]::GetDlgItem($confirm, 6), 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
         Check (WaitFor { (Tree) -notmatch "Jazz" -and (Tree) -match "\n  Charlie" } 5) "and then goes, its playlist back under Playlists"
     }
 }
@@ -533,8 +373,7 @@ Check ((MenuWindows).Count -eq 0 -and $null -eq (Dialog)) "(no menu or dialog le
 Shot $script:library "6-end.png"
 
 "Closing"
-$code = StopWinamp
-Check ($code -eq 0) "Winamp closes cleanly (exit code $code)"
+QuitWinamp $script:proc
 
 ""
 if ($failures) { "$failures FAILED" } else { "all passed" }

@@ -3,72 +3,41 @@
 A tabbed web browser that lives inside Winamp. It is a Winamp general purpose plugin
 (`gen_browser.dll`) that puts Microsoft's WebView2 in one of Winamp's own skinned windows.
 
-- Tabs that can be reordered, dragged between windows, and torn off into windows of their own,
-  several at once: Ctrl+click and Shift+click select them, as in Chrome
-- A close button on each tab, as in Chrome, which can be turned off for closing tabs from
-  the keyboard
-- A speaker on each tab whose page is making sound, as in Chrome, and a menu on each tab
-  (right click) that mutes it, duplicates it, loads it again, or closes it, the others or
-  those to its right
-- An address bar that completes and suggests from the history and the bookmarks, the way
-  Chrome's does, and takes what is typed the way a browser should; a × on a suggestion
-  forgets it (see [The address bar](#the-address-bar))
-- Bookmarks: a star on the toolbar and Ctrl+D, a bookmarks page (`exodium://bookmarks`),
-  and Chrome's, Edge's, Brave's or Vivaldi's brought in with a click (see [Bookmarks](#bookmarks))
-- A history page (`exodium://history`) of the last 20,000 pages, reopening of closed tabs,
-  fullscreen video
-- Zoom that belongs to the site, as in Chrome, and is on the toolbar with a − and a + while
-  the page in view is at anything but 100% (see [Zoom](#zoom))
-- Tabs left out of view for two hours are put to sleep, which gives back all the memory
-  their pages held (see [Sleeping tabs](#sleeping-tabs))
-- Private windows (Ctrl+Shift+N), whose pages leave nothing behind (see
-  [Private windows](#private-windows))
-- Picks up where it left off: the windows open when Winamp closed come back when it starts
-  again, where they were, each with its tabs, and each tab with its Back and Forward. A
-  closed window comes back whole with Ctrl+Shift+T, from this run of Winamp or the one
-  before (see [Picking up where it left off](#picking-up-where-it-left-off))
-- A downloads panel of its own, in place of WebView2's download dialog, that never takes the
-  keyboard: the shortcuts keep working while it is open, and Escape closes it
-- Extensions for Chrome, added from the Chrome Web Store and kept up to date from there, with
-  their buttons on the toolbar and their popups under them, as in Chrome, and a page to turn
-  them on and off and remove them (`exodium://extensions`, see [Extensions](#extensions))
-- Windows that snap (dragged by the title bar to the screen's edges and corners, or with
-  Win+arrow keys), maximize, minimize and have their own taskbar buttons. Maximized, a
-  window drops Winamp's border on the left, right and bottom, and the page fills the screen
-  below the title bar and toolbar
-- Windows docked to Winamp's, edge to edge, come to the front with them: Alt+Tab to a
-  browser window, a click on it or its taskbar button brings up the windows docked with it,
-  Winamp's main window and all it owns included, right under it and above other programs'
-  windows, without taking the keyboard; and the same brings a docked browser window up with
-  Winamp's. Winamp's main window owns its other windows, so they always came up together; a
-  browser window has a taskbar button of its own, so nothing owns it (`docked_windows.cpp`)
-- Windows that size from their edges and corners like any other window, and that AltSnap
-  can move and size, maximized ones included. Where the taskbar hides itself, a maximized
-  window leaves the screen's bottom row of pixels uncovered (or the row on the taskbar's
-  side): one that covered all of it would be taken for a full screen game or video, which
-  AltSnap leaves alone and which a hidden taskbar won't come up over
-- Ironwork ornaments on each window's corners, bulging out past the frame. The one on
-  the top right has the buttons that minimize, maximize and close the window. Their skin
-  can be picked in Winamp's Preferences: *Iron*, *Venom*'s purple and green chrome, or
-  *Charms* and *Dark Charms*, filigree crusted with stars, hearts and flowers.
-  Winamp's library window wears them too: there the buttons fill the screen with it and
-  put it back, close it as Winamp's own close button does, and minimize Winamp, which
-  takes the library along, as the library has no taskbar button of its own
-- A black glow round Winamp's windows while Winamp is in front, or always: one outline round
-  those docked together, ornaments and skin shapes included, fading out over the desktop and
-  other programs' windows, and never lying over any of them. A window that isn't docked to
-  the others, as a browser window put down over them, has a glow of its own that lies over
-  the windows under it. Its size, opacity, spread and colour are set with sliders in
-  Winamp's Preferences, where it can also go round Exodium's windows only, or be turned off
-- Can be the default browser in Windows: a link opens in a new tab of the window in front,
-  or in a new window if none is open, and Winamp is started for it if it isn't running
-- Can be in the Start menu, and started from Win+R as `exodium`: a new window on the home
-  page, with Winamp started for it if it isn't running
-- Can be driven by Claude Code, to test sites in a window of its own
-- DevTools docked in the window, beside the page or under it, as in Chrome, where the
-  debugging port is on (see [DevTools](#devtools))
-- Winamp's visualizers (the main window's analyzer, MilkDrop, AVS) show the sound a page
-  makes while Winamp has nothing else to play, with the input plugin `in_exodium.dll`
+- Tabs that can be reordered, dragged between windows and torn off into new ones, several at
+  once with Ctrl+click and Shift+click
+- A close button on each tab, which can be turned off
+- A speaker on each tab that is playing sound
+- A right-click menu on tabs: mute, duplicate, reload, close, close others, close to the right
+- An [address bar](#the-address-bar) that suggests from the history and bookmarks, with a × to
+  forget a suggestion
+- [Bookmarks](#bookmarks), with a page of their own (`exodium://bookmarks`) and import from
+  Chrome, Edge, Brave and Vivaldi
+- A history page of the last 20,000 pages (`exodium://history`)
+- Reopening of closed tabs and windows (Ctrl+Shift+T)
+- Fullscreen video
+- [Zoom](#zoom) kept per site, with − and + on the toolbar when it isn't 100%
+- [Sleeping tabs](#sleeping-tabs): a tab out of view for two hours is unloaded to free its memory
+- [Private windows](#private-windows) (Ctrl+Shift+N) that keep no history, cookies or site data
+- [Session restore](#picking-up-where-it-left-off): windows, tabs and their Back and Forward come
+  back when Winamp starts
+- A [downloads panel](#downloads) (Ctrl+J)
+- [Extensions](#extensions) from the Chrome Web Store, updated automatically, with toolbar
+  buttons, popups and a page to manage them (`exodium://extensions`)
+- Windows that snap, maximize, minimize and have their own taskbar buttons
+- Windows docked to Winamp's come to the front together with them
+- Windows that resize from any edge or corner, and move and resize with AltSnap
+- Ornaments on the corners of the browser's and the Media Library's windows, holding the
+  minimize, maximize and close buttons, in four [skins](#settings): Iron, Venom, Charms and Dark
+  Charms
+- A [glow](#settings) round all of Winamp's windows or only Exodium's, with adjustable size,
+  opacity, spread and colour
+- Can be the [default browser](#making-it-the-default-browser), starting Winamp if it isn't running
+- Can be in the [Start menu](#the-start-menu), and started from Win+R as `exodium`
+- Can be [driven by Claude Code](#letting-claude-code-drive-it), to test sites in a window of its
+  own
+- [DevTools](#devtools) docked beside the page or under it, while the debugging port is on
+- Winamp's visualizers show [the pages' sound](#the-pages-sound-in-winamps-visualizers) while
+  Winamp isn't playing anything
 
 Other plugins for Winamp that have nothing to do with the browser are in
 [winamp-plugins](https://github.com/3gS2595/winamp-plugins): album covers and folders for

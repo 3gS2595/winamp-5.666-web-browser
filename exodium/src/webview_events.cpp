@@ -28,11 +28,14 @@ void InvalidateTabButton(const Tab& tab, bool erase = false) noexcept {
 
 void OnTitleChanged(int tabId, ICoreWebView2* sender) {
     const TabLocation at = FindTab(tabId);
-    if (!at) return;
+    if (!at || at.tab().copyingHistory) return;
     const auto title = ComString(sender, &ICoreWebView2::get_DocumentTitle);
     if (!title) return;
     UpdateTabTitle(*at.window, at.index, *title);
-    g_app.history.SetTitle(SourceOf(sender), *title);
+    const std::wstring source = SourceOf(sender);
+    // Nothing a private window shows goes into the history, a title no more than a visit.
+    if (!at.tab().isPrivate) g_app.history.SetTitle(source, *title);
+    NoteTabTitle(at.tab(), source, *title);
 }
 
 void OnNavigationStarting(int tabId, ICoreWebView2NavigationStartingEventArgs* args) {
@@ -49,26 +52,32 @@ void OnNavigationStarting(int tabId, ICoreWebView2NavigationStartingEventArgs* a
     }
 
     // A navigation the address bar asked for is known by its id from here on. The
-    // page it interrupts ends too, and that end must not be taken for this one's.
-    if (std::exchange(at.tab().typedNav, false)) args->get_NavigationId(&at.tab().typedNavId);
+    // page it interrupts ends too, and that end must not be taken for this one's. The
+    // address it asks for is kept as well: a redirect has the same id, and another address.
+    if (std::exchange(at.tab().typedNav, false)) {
+        args->get_NavigationId(&at.tab().typedNavId);
+        at.tab().typedNavUrl = uri.value_or(std::wstring());
+    }
 
     at.tab().loading = true;
     StartTabSpinners(win);
     if (at.isActive()) UpdateReloadButton(win);
-    if (uri && at.isActive() && !IsEditingUrl(win)) ShowPageUrl(win, *uri);
+    if (uri && at.isActive() && !IsEditingUrl(win) && !at.tab().copyingHistory) ShowPageUrl(win, *uri);
 }
 
 void OnSourceChanged(int tabId, ICoreWebView2* sender) {
     const TabLocation at = FindTab(tabId);
-    if (!at || !sender) return;
+    if (!at || !sender || at.tab().copyingHistory) return;
     ApplySiteZoom(at.tab());
+    if (at.isActive()) UpdateBookmarkButton(*at.window); // the star is for the page in view
     if (!at.isActive() || IsEditingUrl(*at.window)) return;
     if (const auto source = ComString(sender, &ICoreWebView2::get_Source)) ShowPageUrl(*at.window, *source);
 }
 
 void OnNavigationCompleted(int tabId, ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* args) {
     const TabLocation at = FindTab(tabId);
-    if (!at) return;
+    // A stand-in is no visit, and the tab stays busy until the page it shows has loaded.
+    if (!at || at.tab().copyingHistory) return;
     BrowserWindow& win = *at.window;
     Tab& tab = at.tab();
     UINT64 navigationId = 0;
@@ -91,14 +100,20 @@ void OnNavigationCompleted(int tabId, ICoreWebView2* sender, ICoreWebView2Naviga
         if (args) args->get_IsSuccess(&succeeded);
         if (succeeded) {
             const std::wstring title = ComString(sender, &ICoreWebView2::get_DocumentTitle).value_or(std::wstring());
-            g_app.history.RecordVisit(*url, title, typed, UnixNow());
+            if (!tab.isPrivate) {
+                if (typed) g_app.history.RecordTypedVisit(tab.typedNavUrl, *url, title, UnixNow());
+                else g_app.history.RecordVisit(*url, title, false, UnixNow());
+            }
             if (std::exchange(tab.crashed, false)) InvalidateTabButton(tab);
         }
         if (at.isActive() && !IsEditingUrl(win)) ShowPageUrl(win, *url);
     }
 
     tab.loading = false;
-    if (at.isActive()) UpdateReloadButton(win);
+    if (at.isActive()) {
+        UpdateReloadButton(win);
+        UpdateBookmarkButton(win);
+    }
 }
 
 void OnNewWindowRequested(int tabId, ICoreWebView2NewWindowRequestedEventArgs* args) {
@@ -108,7 +123,26 @@ void OnNewWindowRequested(int tabId, ICoreWebView2NewWindowRequestedEventArgs* a
         args->put_Handled(TRUE);
         return;
     }
-    OpenRequestedWindow(*at.window, args);
+    OpenRequestedWindow(*at.window, tabId, args);
+}
+
+// The webview shows its context menu itself. What is wanted of it here is the link it
+// was opened on, if any: see OpensBehind in webview.cpp. And its "Inspect" opens the
+// DevTools docked in the window, where they can be: see devtools_panel.cpp.
+void OnContextMenuRequested(int tabId, ICoreWebView2ContextMenuRequestedEventArgs* args) {
+    const TabLocation at = FindTab(tabId);
+    if (!at || !args) return;
+    OfferDockedInspect(tabId, args);
+    Tab& tab = at.tab();
+    tab.menuLink.clear();
+    ComPtr<ICoreWebView2ContextMenuTarget> target;
+    BOOL hasLink = FALSE;
+    if (FAILED(args->get_ContextMenuTarget(&target)) || !target || FAILED(target->get_HasLinkUri(&hasLink)) ||
+        !hasLink) {
+        return;
+    }
+    tab.menuLink = ComString(target.Get(), &ICoreWebView2ContextMenuTarget::get_LinkUri).value_or(std::wstring());
+    tab.menuLinkAt = ::GetTickCount64();
 }
 
 // A page that closes itself, as a sign-in popup does when it is done, takes its tab
@@ -119,11 +153,27 @@ void OnWindowCloseRequested(int tabId) {
     }
 }
 
-// Requests for kHistoryUrl never reach the network; the page is made here, afresh
-// for every visit, and no other page may show it in a frame.
-void OnHistoryPageRequested(ICoreWebView2WebResourceRequestedEventArgs* args) {
+// The extensions are the user's alone: a tab of Claude's, in a profile of its own with none,
+// neither sees them nor has a say in them.
+[[nodiscard]] bool MayManageExtensions(int tabId) {
+    const TabLocation at = FindTab(tabId);
+    return at && !at.tab().forClaude;
+}
+
+// Requests for the plugin's own pages (url_util.h) never reach the network; the page is made
+// here, afresh for every visit, and no other page may show it in a frame. A tab copying
+// another's history hears of every page it asks for (see back_forward.cpp), and what is on
+// these pages is no other address's to be given.
+void OnPluginPageRequested(int tabId, ICoreWebView2WebResourceRequestedEventArgs* args) {
     if (!args || !g_app.environment) return;
-    const std::string html = ToUtf8(BuildHistoryPageHtml(g_app.history.entries()));
+    ComPtr<ICoreWebView2WebResourceRequest> request;
+    if (FAILED(args->get_Request(&request))) return;
+    const auto uri = ComString(request.Get(), &ICoreWebView2WebResourceRequest::get_Uri);
+    std::string html;
+    if (uri == kHistoryUrl) html = ToUtf8(BuildHistoryPageHtml(g_app.history.entries()));
+    else if (uri == kBookmarksUrl) html = ToUtf8(BookmarksPageHtml());
+    else if (uri == kExtensionsUrl && MayManageExtensions(tabId)) html = ToUtf8(ExtensionsPageHtml());
+    else return;
 
     ComPtr<IStream> body;
     body.Attach(::SHCreateMemStream(reinterpret_cast<const BYTE*>(html.data()), static_cast<UINT>(html.size())));
@@ -134,17 +184,88 @@ void OnHistoryPageRequested(ICoreWebView2WebResourceRequestedEventArgs* args) {
     }
 }
 
-// The history page names an entry to remove by sending its address. No other page
-// gets a say in what the history holds.
-void OnWebMessage(ICoreWebView2WebMessageReceivedEventArgs* args) {
-    if (ComString(args, &ICoreWebView2WebMessageReceivedEventArgs::get_Source) != kHistoryUrl) return;
-    const auto url = ComString(args, &ICoreWebView2WebMessageReceivedEventArgs::TryGetWebMessageAsString);
-    if (url && g_app.history.Remove(*url)) g_app.history.Save(HistoryFile());
+// The history page names an entry to remove by sending its address, and the bookmarks and
+// extensions pages say what was clicked on them (bookmarks.h, extensions_page.h). No other
+// page gets a say in what the history or the bookmarks hold, or in the extensions.
+void OnWebMessage(int tabId, ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args) {
+    const auto source = ComString(args, &ICoreWebView2WebMessageReceivedEventArgs::get_Source);
+    if (source != kHistoryUrl && source != kBookmarksUrl && source != kExtensionsUrl) return;
+    const auto message = ComString(args, &ICoreWebView2WebMessageReceivedEventArgs::TryGetWebMessageAsString);
+    if (!message) return;
+    if (source == kBookmarksUrl) {
+        OnBookmarksPageMessage(sender, *message);
+    } else if (source == kExtensionsUrl) {
+        if (MayManageExtensions(tabId)) OnExtensionsPageMessage(*FindTab(tabId).window, *message);
+    } else if (g_app.history.Remove(*message)) {
+        SaveHistorySoon(true); // on disk at once: it was taken out to be gone
+    }
+}
+
+// What ended a process, for the log.
+[[nodiscard]] std::wstring_view NameOf(COREWEBVIEW2_PROCESS_FAILED_REASON reason) noexcept {
+    switch (reason) {
+    case COREWEBVIEW2_PROCESS_FAILED_REASON_UNEXPECTED:
+        return L"it ended unexpectedly";
+    case COREWEBVIEW2_PROCESS_FAILED_REASON_UNRESPONSIVE:
+        return L"it stopped answering";
+    case COREWEBVIEW2_PROCESS_FAILED_REASON_TERMINATED:
+        return L"it was ended from outside";
+    case COREWEBVIEW2_PROCESS_FAILED_REASON_CRASHED:
+        return L"it crashed";
+    case COREWEBVIEW2_PROCESS_FAILED_REASON_LAUNCH_FAILED:
+        return L"it couldn't be started";
+    case COREWEBVIEW2_PROCESS_FAILED_REASON_OUT_OF_MEMORY:
+        return L"it ran out of memory";
+    default:
+        return L"for a reason not known";
+    }
+}
+
+// Writes down that a process of the browser's ended, which process and why. The pages'
+// own are frequent enough in a long day to be worth a look when one page keeps doing it.
+void LogProcessFailure(int tabId, COREWEBVIEW2_PROCESS_FAILED_KIND kind, ICoreWebView2ProcessFailedEventArgs* args) {
+    std::wstring what;
+    switch (kind) {
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED:
+        // Every webview says so; once is enough.
+        if (g_app.reviving) return;
+        what = L"The browser process ended, and every page with it";
+        break;
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE: {
+        what = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED ? L"A page's process ended"
+                                                                              : L"A page stopped answering";
+        // With the site it was on, which tells one page that keeps doing it from another;
+        // but not a private window's, of which nothing is written down.
+        if (const TabLocation at = FindTab(tabId)) {
+            what.append(L" (")
+                .append(at.tab().isPrivate ? L"in a private window" : HostOf(TabUrl(at.tab())))
+                .append(L")");
+        }
+        break;
+    }
+    case COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED:
+        what = L"The graphics process ended";
+        break;
+    default:
+        what = L"A helper process of the browser's ended";
+        break;
+    }
+    COREWEBVIEW2_PROCESS_FAILED_REASON reason{};
+    int exitCode = 0;
+    if (ComPtr<ICoreWebView2ProcessFailedEventArgs2> more; SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&more)))) {
+        if (SUCCEEDED(more->get_Reason(&reason))) what.append(L": ").append(NameOf(reason));
+        if (SUCCEEDED(more->get_ExitCode(&exitCode))) {
+            what.append(L", exit code 0x").append(ToHex(static_cast<unsigned long>(exitCode), 8));
+        }
+    }
+    LogLine(what + L".");
 }
 
 void OnProcessFailed(int tabId, ICoreWebView2ProcessFailedEventArgs* args) {
     COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
     if (!args || FAILED(args->get_ProcessFailedKind(&kind))) return;
+    LogProcessFailure(tabId, kind, args);
 
     if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
         // The browser process took every webview with it, and each of them says so.
@@ -229,6 +350,31 @@ void OnFullscreenChanged(int tabId, ICoreWebView2* sender) {
 
 } // namespace
 
+void WireProcessFailed(int tabId, ICoreWebView2* webview) {
+    webview->add_ProcessFailed(
+        Callback<ICoreWebView2ProcessFailedEventHandler>([tabId](ICoreWebView2*,
+                                                                 ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+            OnProcessFailed(tabId, args);
+            return S_OK;
+        }).Get(),
+        nullptr);
+}
+
+void WirePageProcessEnded(ICoreWebView2* webview, std::function<void()> then) {
+    webview->add_ProcessFailed(
+        Callback<ICoreWebView2ProcessFailedEventHandler>([then = std::move(then)](
+                                                             ICoreWebView2*,
+                                                             ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+            COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+            if (args && SUCCEEDED(args->get_ProcessFailedKind(&kind)) &&
+                kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
+                then();
+            }
+            return S_OK;
+        }).Get(),
+        nullptr);
+}
+
 void WireTabEvents(int tabId) {
     const TabLocation at = FindTab(tabId);
     if (!at || !at.tab().webview || !at.tab().controller) return;
@@ -278,6 +424,15 @@ void WireTabEvents(int tabId) {
         }).Get(),
         nullptr);
 
+    // Whatever changes where Back and Forward lead: a page loaded, a fragment, pushState,
+    // a step back or forward. The tab's pages are asked for again.
+    webview->add_HistoryChanged(
+        Callback<ICoreWebView2HistoryChangedEventHandler>([tabId](ICoreWebView2*, IUnknown*) -> HRESULT {
+            NoteTabHistory(tabId);
+            return S_OK;
+        }).Get(),
+        nullptr);
+
     webview->add_WindowCloseRequested(
         Callback<ICoreWebView2WindowCloseRequestedEventHandler>([tabId](ICoreWebView2*, IUnknown*) -> HRESULT {
             OnWindowCloseRequested(tabId);
@@ -286,27 +441,22 @@ void WireTabEvents(int tabId) {
         nullptr);
 
     webview->AddWebResourceRequestedFilter(kHistoryUrl, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    webview->AddWebResourceRequestedFilter(kBookmarksUrl, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    webview->AddWebResourceRequestedFilter(kExtensionsUrl, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     webview->add_WebResourceRequested(
-        Callback<ICoreWebView2WebResourceRequestedEventHandler>([](ICoreWebView2*,
-                                                                   ICoreWebView2WebResourceRequestedEventArgs* args)
+        Callback<ICoreWebView2WebResourceRequestedEventHandler>([tabId](ICoreWebView2*,
+                                                                        ICoreWebView2WebResourceRequestedEventArgs* args)
                                                                     -> HRESULT {
-            OnHistoryPageRequested(args);
+            OnPluginPageRequested(tabId, args);
             return S_OK;
         }).Get(),
         nullptr);
 
-    webview->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-                                        [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
-                                            OnWebMessage(args);
-                                            return S_OK;
-                                        })
-                                        .Get(),
-                                    nullptr);
-
-    webview->add_ProcessFailed(
-        Callback<ICoreWebView2ProcessFailedEventHandler>([tabId](ICoreWebView2*,
-                                                                 ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
-            OnProcessFailed(tabId, args);
+    webview->add_WebMessageReceived(
+        Callback<ICoreWebView2WebMessageReceivedEventHandler>([tabId](ICoreWebView2* sender,
+                                                                      ICoreWebView2WebMessageReceivedEventArgs* args)
+                                                                  -> HRESULT {
+            OnWebMessage(tabId, sender, args);
             return S_OK;
         }).Get(),
         nullptr);
@@ -326,6 +476,18 @@ void WireTabEvents(int tabId) {
                 OnFaviconChanged(tabId, sender);
                 return S_OK;
             }).Get(),
+            nullptr);
+    }
+
+    // And the context menu.
+    if (ComPtr<ICoreWebView2_11> webview11; SUCCEEDED(webview->QueryInterface(IID_PPV_ARGS(&webview11)))) {
+        webview11->add_ContextMenuRequested(
+            Callback<ICoreWebView2ContextMenuRequestedEventHandler>(
+                [tabId](ICoreWebView2*, ICoreWebView2ContextMenuRequestedEventArgs* args) -> HRESULT {
+                    OnContextMenuRequested(tabId, args);
+                    return S_OK;
+                })
+                .Get(),
             nullptr);
     }
 
@@ -356,6 +518,10 @@ void WireTabEvents(int tabId) {
             })
             .Get(),
         nullptr);
+
+    WireTabDownloads(tabId);
+    // What Claude Code's tools know the tab by, for when they say they are working in it.
+    AskTabTarget(tabId);
 }
 
 } // namespace exodium

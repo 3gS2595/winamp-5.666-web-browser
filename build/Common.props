@@ -24,6 +24,10 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <!-- Sources are UTF-8 without a BOM; without this MSVC reads them in the system code page. -->
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <!-- The C++ runtime is linked in, so a PC needs no Visual C++ redistributable for any of
+           this. Winamp's own plugins bring theirs (Microsoft.VC90.CRT beside winamp.exe). -->
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'!='Debug'">MultiThreaded</RuntimeLibrary>
       <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;STRICT;_WIN32_WINNT=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
@@ -45,6 +49,9 @@
       <ControlFlowGuard>Guard</ControlFlowGuard>
     </ClCompile>
     <Link>
+      <!-- A binary names its .pdb for debuggers, by default with the whole path it was built
+           at, the user's folder included. What goes to other PCs names the file only. -->
+      <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
       <OptimizeReferences>true</OptimizeReferences>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
     </Link>

@@ -234,8 +234,8 @@ the page holds. Measured on 2026-11-09 after a day's use, that was 24 processes 
 So a tab left out of view for two hours is put to sleep (`sleeping_tabs.cpp`): its webview
 is closed, which ends its process and frees all of that at once, and the tab stays in the
 strip with its title and icon. Looked at again, it is given a new webview and its Back and
-Forward, as a tab is that comes back when Winamp starts, and its page loads afresh. It is
-what Chrome's Memory Saver does.
+Forward, as a tab is that comes back when Winamp starts, and its page loads afresh; it is
+blank until that page comes. It is what Chrome's Memory Saver does.
 
 What a sleeping page loses is whatever it held that isn't in its address: where it was
 scrolled to, what a script had worked out. A tab is left awake while there is a sign that
@@ -1145,7 +1145,8 @@ without the zoom's buttons. It types an address that leads to that site from ano
 checks that the history keeps both, and that typing its start again fills it in.
 In a run of its own, with a tab left for twelve seconds instead of two hours
 (`EXODIUM_SLEEP_TABS_MS`), it sees a tab out of view put to sleep and wake up when clicked,
-and one with text typed into it stay awake; opens a private window, and checks that its
+and one with text typed into it stay awake, and one with the bookmarks page in its history
+stay blank until its own page comes; opens a private window, and checks that its
 pages are in a browser context of their own on the debugging port and in none of the
 history, its journal, or the windows and tabs kept; then it ends Winamp from outside just
 after a page was visited, and checks that the next start has that page in the history

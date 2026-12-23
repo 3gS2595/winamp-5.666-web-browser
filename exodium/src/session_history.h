@@ -58,9 +58,6 @@ struct HistoryCopy {
 enum class OpenIn { kSameTab, kBackgroundTab, kForegroundTab, kNewWindow };
 [[nodiscard]] OpenIn WhereClickOpens(bool middleButton, bool ctrl, bool shift) noexcept;
 
-// Whether `url` is one of the pages the plugin makes itself, such as kHistoryUrl.
-[[nodiscard]] bool IsPluginPage(std::wstring_view url) noexcept;
-
 // The page that stands in for an entry while a copy is made: blank and dark, with the
 // entry's title. Should one ever come back from the back/forward cache, it loads its
 // address again, which is then the real page.

@@ -1885,7 +1885,8 @@ document.addEventListener('click', () => {
     # A site of the test's own, on this computer, for what goes by a page's site: a file has
     # none. Every address on it is a page, which says in its title how large it is drawn, in
     # hundredths of a device pixel to the pixel of its own. By its number, 127.0.0.1, the
-    # computer is another site, whose every address leads to the same one on this.
+    # computer is another site, whose every address leads to the same one on this. The page
+    # named "slow" takes four seconds to come, every time.
     if (-not ("TestSite" -as [type])) {
         Add-Type @"
 using System; using System.Net; using System.Net.Sockets; using System.Text; using System.Threading;
@@ -1913,6 +1914,8 @@ public static class TestSite {
                     }
                     string name = context.Request.Url.AbsolutePath.Trim('/');
                     if (name.Length == 0) name = "home";
+                    if (name == "slow") Thread.Sleep(4000);
+                    context.Response.AddHeader("Cache-Control", "no-store");
                     byte[] body = Encoding.ASCII.GetBytes("<!doctype html><title>Site " + name + "</title><p>" + name + "</p>" +
                         "<script>setInterval(() => { document.title = 'Site " + name + " ' + Math.round(devicePixelRatio * 100) }, 100)</script>");
                     context.Response.ContentType = "text/html";
@@ -2281,6 +2284,34 @@ try {
     Check ([W]::Text((Control $sleepClient 1003)) -eq (& $sleepUrl "sleeper")) "at the address it was on: '$([W]::Text((Control $sleepClient 1003)))'"
     ClickTab (TabByText $sleepClient "Draft 1")
     Check ((WaitFor { [W]::Title($sleepFrame) -eq "Draft 1" } 5) -and -not (WaitFor { [W]::Title($sleepFrame) -ne "Draft 1" } 3)) "the tab that stayed awake is as it was, not loaded again: '$([W]::Title($sleepFrame))'"
+
+    # A tab that wakes up makes its history again from blank pages. One of the browser's own
+    # among them, as the home page may be, was shown for real until the tab's page came
+    # (2026-12-23). Here that takes four seconds, with the bookmarks ahead of it.
+    $slowPort = [TestSite]::Start()
+    try {
+        ClickTab (TabButtons $sleepClient)[0]
+        Navigate $sleepClient "http://localhost:$slowPort/slow"
+        [void](WaitFor { [W]::Title($sleepFrame) -like "Site slow *" } 20)
+        Navigate $sleepClient "https://exodium.invalid/bookmarks"
+        [void](WaitFor { [W]::Title($sleepFrame) -like "*ookmarks*" } 20)
+        $goTo = { param([int]$id) WithKeys $sleepClient @() { [void][W]::SendMessageP($sleepClient, 0x0111, [IntPtr]$id, (Control $sleepClient $id)) } }
+        & $goTo 1001  # Back
+        [void](WaitFor { [W]::Title($sleepFrame) -like "Site slow *" } 20)
+        ClickTab (TabByText $sleepClient "Front 1")
+        Check (WaitFor { (& $webviews) -eq 2 } 40) "a tab with the bookmarks page ahead of the one it is on goes to sleep"
+        ClickTab (TabButtons $sleepClient)[0]
+        $onBookmarks = { @(Pages | Where-Object { $_.url -eq "https://exodium.invalid/bookmarks" })[0] }
+        # In quotes, so that a blank page is told from one that gave no answer.
+        $wordsOn = { param($target) if ($target) { Evaluate $target.id "JSON.stringify(document.body.innerText.trim())" } }
+        [void](WaitFor { & $onBookmarks } 3)
+        $shown = & $wordsOn (& $onBookmarks)
+        Check ($shown -eq '""') "looked at again, it is blank until its page comes, and doesn't show the bookmarks meanwhile: $shown"
+        Check (WaitFor { [W]::Title($sleepFrame) -like "Site slow *" -and -not (& $onBookmarks) } 20) "then it shows its page: '$([W]::Title($sleepFrame))'"
+        Start-Sleep -Seconds 1
+        & $goTo 1002  # Forward
+        Check (WaitFor { (& $wordsOn (& $onBookmarks)) -match '\w' } 20) "and Forward leads to the bookmarks themselves: $(& $wordsOn (& $onBookmarks))"
+    } finally { [TestSite]::Stop() }
 
     # A private window (Ctrl+Shift+N): its pages are in a session of their own, and nothing of
     # them is written down: not in the history's journal, nor among the windows and tabs kept.

@@ -1477,9 +1477,10 @@ public static class SmokeFront {
         }
 
         # Windows docked edge to edge glow as one. A window apart from them, over them, has a
-        # glow of its own, which lies over the windows under it. Two browser windows, put where
-        # Winamp's are not, the second opened as the Start menu's entry opens one: a link
-        # would go in a tab of the first.
+        # glow of its own, which lies over the windows under it. Two browser windows, the second
+        # opened as the Start menu's entry opens one: a link would go in a tab of the first.
+        # The glow ends where the screen does, so wherever they are put here, and moved to, is
+        # a glow's width inside the sides of a 1920x1080 screen, and so of any larger one.
         $framesBefore = @(Frames $procId)
         $opened = (Test-Path "$wa\Plugins\exodium_open.exe") -and (OpenedOk (StartOpen "")) -and (WaitFor { (Frames $procId).Count -eq $framesBefore.Count + 1 } 10)
         Check $opened "a second browser window opens, for the glow round docked windows"
@@ -1492,8 +1493,8 @@ public static class SmokeFront {
             # The picture right under a window, if there is one.
             $under = { param($window) $n = [W]::GetWindow($window, 2); if ($n -ne [IntPtr]::Zero -and [W]::Class($n) -eq "ExodiumGlow" -and [W]::IsWindowVisible($n)) { $n } else { [IntPtr]::Zero } }
             Start-Sleep -Milliseconds 500
-            & $place $frame 2200 200 700 500
-            & $place $second 2900 200 600 500
+            & $place $frame 100 200 700 500
+            & $place $second 800 200 600 500
             & $toTop $second; & $toTop $frame
             $docked = WaitFor { $g = & $under $second; $g -ne [IntPtr]::Zero -and (& $glowRound $g @($frame, $second)) -and (& $under $frame) -eq [IntPtr]::Zero } 5
             Check $docked "docked side by side, they glow as one: a picture right under the lower, round both: $(& $glowSays)"
@@ -1503,14 +1504,14 @@ public static class SmokeFront {
             $between = {
                 [SmokeFront]::GiveBack($prefs)  # something else active, for the upper one to be activated anew
                 $script:upper, $script:lower = if (& $isBelow $second $frame) { $frame, $second } else { $second, $frame }
-                $script:cover = [SmokeFront]::CoverUnder($script:upper, 2100, 100, 1500, 800)
+                $script:cover = [SmokeFront]::CoverUnder($script:upper, 0, 100, 1500, 800)
                 (& $isBelow $script:cover $script:upper) -and (& $isBelow $script:lower $script:cover)
             }
             $stacking = { "upper over cover: $(& $isBelow $cover $upper), lower over cover: $(& $isBelow $cover $lower), lower under upper: $(& $isBelow $lower $upper)" }
             Check (& $between) "another program's window comes between them: $(& $stacking)"
             [SmokeFront]::GiveBack($upper)
             Check (WaitFor { (& $isBelow $cover $lower) -and (& $isBelow $lower $upper) } 5) "activating the upper one brings the other, docked to it, up right under it, over that window: $(& $stacking)"
-            & $place $second 2500 400 600 500
+            & $place $second 400 400 600 500
             & $toTop $second
             $apart = WaitFor {
                 $g = & $under $second
@@ -1570,7 +1571,7 @@ public static class GlowTiming {
                 $median = if ($made.Count) { "{0:N1}" -f $made[[int][Math]::Floor($made.Count / 2)] } else { "-" }
                 $most = if ($made.Count) { "{0:N1}" -f $made[-1] } else { "-" }
                 "$($made.Count) of $($took.Count) followed in time, median $median ms, slowest $most ms" }
-            [void][W]::SetWindowPos($second, [IntPtr]::Zero, 1900, 300, 1500, 1000, 0x0014)  # as large as a browser window is
+            & $place $second 110 40 1500 1000  # as large as a browser window is
             Start-Sleep -Milliseconds 500
             $moves = [GlowTiming]::Follow($second, 20, 100, 6, 0)
             "  info  glow timing, moves 100 ms apart: $(& $followed $moves)"

@@ -70,8 +70,9 @@ A tabbed web browser that lives inside Winamp. It is a Winamp general purpose pl
 - Winamp's visualizers (the main window's analyzer, MilkDrop, AVS) show the sound a page
   makes while Winamp has nothing else to play, with the input plugin `in_exodium.dll`
 
-A second, unrelated plugin lives beside it: `gen_llama.dll` plays Winamp's llama sound
-at start-up when the splash screen is enabled.
+Other plugins for Winamp that have nothing to do with the browser are in
+[winamp-plugins](https://github.com/3gS2595/winamp-plugins): album covers and folders for
+the Media Library's playlists, window layouts for each screen, and the llama.
 
 ## Keyboard
 
@@ -1096,8 +1097,7 @@ and keeps each file it replaces beside the new one as `<name>.<date>-before-upda
 says so and copies nothing.
 
 A release's zip holds `tools\update.cmd` and `tools\update.ps1`, and a `Plugins` folder
-with `gen_browser.dll`, `WebView2Loader.dll`, `in_exodium.dll`, `exodium_open.exe`,
-`gen_llama.dll`, `gen_playlist_covers.dll` and `ml_playlist_folders.dll` from
+with `gen_browser.dll`, `WebView2Loader.dll`, `in_exodium.dll` and `exodium_open.exe` from
 `bin\Win32\Release`, and `exodium_mcp.mjs`, `exodium_hook.mjs` and `exodium_start.html`
 from `tools`.
 
@@ -1241,7 +1241,6 @@ exodium\res\sources\      the pictures skins were cut from, which aren't built i
 exodium\third_party\      Winamp SDK headers, as they came, and in2.h and vis.h written out to the SDK's layout
 exodium_open\             what Windows runs for a link, and the Start menu's entry runs, to get it to the plugin
 in_exodium\               the input plugin that gives Winamp's visualizers the pages' sound
-gen_llama\                the llama sound plugin
 tests\                    unit tests and the small runner they use
 tests\vis_probe\          the visualization plugin the smoke test writes down what reaches the visualizers with
 tools\smoke-test.ps1      the smoke test

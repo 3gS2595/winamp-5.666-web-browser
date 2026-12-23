@@ -213,6 +213,15 @@ function CloseOtherFrames {
     }
     WaitFor { (Frames $procId).Count -eq 1 } 10
 }
+function LibraryWindow($process) {
+    @([W]::TopLevel([uint32]$process.Id) | Where-Object { [W]::Class($_) -eq "Winamp Gen" -and [W]::Title($_) -eq "Winamp Library" })[0]
+}
+# What Winamp answers a message of its own (WM_WA_IPC), and one of its menu commands.
+function Ipc($main, [int]$w, [int]$command) { [int64][W]::SendMessageP($main, 0x0400, [IntPtr]$w, [IntPtr]$command) }
+function WinampCommand($main, [int]$id) { [void][W]::SendMessageP($main, 0x0111, [IntPtr]$id, [IntPtr]::Zero) }
+# 1 playing, 3 paused, 0 stopped (IPC_ISPLAYING), and how long its playlist is (IPC_GETLISTLENGTH).
+function WinampPlaying($main) { Ipc $main 0 104 }
+function PlaylistLength($main) { Ipc $main 0 124 }
 # Adds a file to Winamp's playlist, as a file dropped on it would be (IPC_PLAYFILEW, which only adds it).
 function Enqueue($main, [string]$path) { [void][W]::SendData($main, 1100, "$path`0") }
 function HasWebView($client) {

@@ -1,5 +1,5 @@
 # The style the sources are written in. Run clang-format (it ships with Visual
-# Studio) before committing: clang-format -i exodium/src/* tests/*.cpp tests/*.h gen_llama/*.cpp
+# Studio) before committing: clang-format -i exodium/src/* tests/*.cpp tests/*.h
 BasedOnStyle: LLVM
 IndentWidth: 4
 ColumnLimit: 120

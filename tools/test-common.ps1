@@ -156,9 +156,11 @@ function Shot($window, [string]$name) {
 # that make a noise or reach outside Winamp: gen_llama (plays a sound at start-up), gen_tray,
 # gen_hotkeys, gen_crasher (Nullsoft's crash reporter, which spins on a crash) and
 # gen_screen_layouts (moves Winamp's windows when the screen isn't the one it kept them for).
+# So is ssdp.w6c, which looks for devices on the network: Windows Firewall asks whoever is at
+# the machine about it, once for every folder a copy is run from.
 function CopyWinamp {
     "Copying $WinampDir to $wa ..."
-    robocopy $WinampDir $wa /E /XD "$WinampDir\Plugins\exodium_data" "$WinampDir\wv2_userdata" /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll gen_screen_layouts.dll "gen_browser.dll*" "in_exodium.dll*" "exodium_*" "*.bak" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+    robocopy $WinampDir $wa /E /XD "$WinampDir\Plugins\exodium_data" "$WinampDir\wv2_userdata" /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll gen_screen_layouts.dll ssdp.w6c "gen_browser.dll*" "in_exodium.dll*" "exodium_*" "*.bak" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
     Set-Content -Path "$wa\paths.ini" -Value "[Winamp]`r`ninidir=$ini" -Encoding ascii
 }
 # And its settings.

@@ -806,7 +806,8 @@ void ShutDownBrowser();
 bool HandleGlobalShortcut(BrowserWindow* win, WPARAM key, Modifiers mods);
 // Shortcuts that are the page's own while it has the keyboard, where the webview sees to
 // them (and a page may take them for itself), and the browser's from its controls: F5 and
-// Ctrl+R load the page in view again, and Ctrl+Shift+R and Ctrl+F5 past the cache.
+// Ctrl+R load the page in view again, Ctrl+Shift+R and Ctrl+F5 past the cache, and Ctrl+F
+// searches it.
 bool HandleControlShortcut(BrowserWindow& win, WPARAM key, Modifiers mods);
 void UpdateFrameTitle(BrowserWindow& win);
 
@@ -1110,7 +1111,11 @@ void SetTabMuted(Tab& tab, bool muted);
 void UpdateTabAudio(Tab& tab);
 // Loads the page in a tab again; with `pastCache`, without what the browser kept of it.
 void ReloadTab(Tab& tab, bool pastCache = false);
+// Gives a tab's page the keyboard. For the page in view of a window, SetFocus on the
+// window's client does it, with or without a webview there yet: see ClientProc's WM_SETFOCUS.
 void MoveFocusToWebView(Tab& tab);
+// Opens the webview's own bar for searching the page in view, with the keyboard in it.
+void FindInPage(BrowserWindow& win);
 // Tab pressed in the address bar or on a toolbar button: the keyboard goes on into the
 // page in view, as it does in Chrome, to the first thing there that takes it, or with
 // Shift+Tab (`backward`) to the last.

@@ -166,6 +166,10 @@ void OnWindowCloseRequested(int tabId) {
 // these pages is no other address's to be given.
 void OnPluginPageRequested(int tabId, ICoreWebView2WebResourceRequestedEventArgs* args) {
     if (!args || !g_app.environment) return;
+    // One among the pages behind or ahead of a tab that is being given its history is a blank
+    // stand-in like the others until the tab goes to it. Until 2026-12-23 the page itself was
+    // given, and came up for a moment: with the bookmarks for a home page, in every tab that woke.
+    if (const TabLocation at = FindTab(tabId); at && at.tab().copyingHistory) return;
     ComPtr<ICoreWebView2WebResourceRequest> request;
     if (FAILED(args->get_Request(&request))) return;
     const auto uri = ComString(request.Get(), &ICoreWebView2WebResourceRequest::get_Uri);

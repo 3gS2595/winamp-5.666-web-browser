@@ -68,6 +68,7 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool GetKeyboardState(byte[] state);
     [DllImport("user32.dll")] public static extern bool SetKeyboardState(byte[] state);
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+    [DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr h);
 
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern bool WritePrivateProfileString(string section, string key, string value, string file);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern uint GetPrivateProfileString(string section, string key, string fallback, StringBuilder value, uint size, string file);
@@ -103,6 +104,15 @@ public static class W {
     // The window with the keyboard on the thread that `h` belongs to, and that thread's active window.
     public static IntPtr Focus(IntPtr h) { return ThreadInfo(h).hwndFocus; }
     public static IntPtr Active(IntPtr h) { return ThreadInfo(h).hwndActive; }
+    // Makes a window the active one, as Alt+Tab to it would, which on a desktop that isn't on
+    // the screen no click can do: by sharing the input of Winamp's thread for a moment, which
+    // `winampWindow` is any window of. After that the window's own thread has it active, and
+    // the other thread, of Winamp's and the test's, has nothing active.
+    public static void Activate(IntPtr winampWindow, IntPtr window) {
+        uint pid, theirs = GetWindowThreadProcessId(winampWindow, out pid), mine = GetCurrentThreadId();
+        AttachThreadInput(mine, theirs, true);
+        try { SetActiveWindow(window); } finally { AttachThreadInput(mine, theirs, false); }
+    }
     // A text sent with WM_COPYDATA, and what the window answers. `id` says what the text is for.
     public static long SendData(IntPtr h, int id, string text) {
         IntPtr data = Marshal.StringToHGlobalUni(text);
@@ -156,9 +166,11 @@ function Shot($window, [string]$name) {
 # that make a noise or reach outside Winamp: gen_llama (plays a sound at start-up), gen_tray,
 # gen_hotkeys, gen_crasher (Nullsoft's crash reporter, which spins on a crash) and
 # gen_screen_layouts (moves Winamp's windows when the screen isn't the one it kept them for).
+# So is ssdp.w6c, which looks for devices on the network: Windows Firewall asks whoever is at
+# the machine about it, once for every folder a copy is run from.
 function CopyWinamp {
     "Copying $WinampDir to $wa ..."
-    robocopy $WinampDir $wa /E /XD "$WinampDir\Plugins\exodium_data" "$WinampDir\wv2_userdata" /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll gen_screen_layouts.dll "gen_browser.dll*" "in_exodium.dll*" "exodium_*" "*.bak" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+    robocopy $WinampDir $wa /E /XD "$WinampDir\Plugins\exodium_data" "$WinampDir\wv2_userdata" /XF gen_llama.dll gen_tray.dll gen_hotkeys.dll gen_crasher.dll gen_screen_layouts.dll ssdp.w6c "gen_browser.dll*" "in_exodium.dll*" "exodium_*" "*.bak" /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
     Set-Content -Path "$wa\paths.ini" -Value "[Winamp]`r`ninidir=$ini" -Encoding ascii
 }
 # And its settings.
@@ -277,6 +289,28 @@ function WithKeys($window, [int[]]$keys, [scriptblock]$action) {
 # of WithKeys before this function's, so the key mustn't be called $key there.
 function PressKeys($client, [int[]]$mods, [int]$vk) {
     WithKeys $client $mods { [void][W]::SendMessageP($client, 0x0100, [IntPtr]$vk, [IntPtr]::Zero) }  # WM_KEYDOWN
+}
+# A key pressed in the window that has the keyboard, with nothing held.
+function PressKey($hwnd, [int]$key) {
+    [void][W]::PostMessage($hwnd, 0x0100, [IntPtr]$key, [IntPtr]1)                       # WM_KEYDOWN
+    [void][W]::PostMessage($hwnd, 0x0101, [IntPtr]$key, [IntPtr]([int]0xC0000001 -bor 0))  # WM_KEYUP
+}
+# A key pressed in a webview, with these other keys held and no others, as far as both the
+# webview's own thread and the browser window's can tell: the first decides whether the key
+# is one to pass on, and the plugin reads the keys held on the second. They are held for
+# long enough for the key to have been passed on.
+function PressInView($client, $view, [int]$vk, [int[]]$mods = @()) {
+    WithKeys $client $mods {
+        WithKeys $view $mods {
+            [void][W]::PostMessage($view, 0x0100, [IntPtr]$vk, [IntPtr]1)                          # WM_KEYDOWN
+            [void][W]::PostMessage($view, 0x0101, [IntPtr]$vk, [IntPtr]([int]0xC0000001 -bor 0))   # WM_KEYUP
+            Start-Sleep -Milliseconds 800
+        }
+    }
+}
+# The page in view's own window. A click posted to it counts as the user's.
+function PageWidget($client) {
+    @([W]::Children($client) | Where-Object { [W]::Class($_) -eq "Chrome_RenderWidgetHostHWND" -and [W]::IsWindowVisible($_) })[0]
 }
 # Starts exodium_open.exe, as Windows does for a link, for the scratch Winamp's class.
 function StartOpen([string]$link) {

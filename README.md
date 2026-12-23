@@ -93,11 +93,17 @@ the Media Library's playlists, window layouts for each screen, and the llama.
 | Ctrl+J | Open or close the downloads panel, while there are downloads |
 | Alt+Left / Alt+Right | Back / forward |
 | F5, Ctrl+R / Ctrl+F5, Ctrl+Shift+R | Load the page again / without what was kept of it. In a page these are the webview's own; they now work from the address bar and the toolbar too |
+| Ctrl+F | Search the page. In a page this is the webview's own as well, and a page may take it for itself; from the address bar and the toolbar it opens the same bar |
 | Ctrl+0 | Put the site back to its normal zoom |
 | Ctrl+Shift+Y | Open or close Bitwarden's popup, as in Chrome (while Bitwarden is on) |
 | F12, Ctrl+Shift+I | Open the DevTools of the tab in view, docked in the window, or close them (see [DevTools](#devtools)) |
 | Ctrl+Shift+J / Ctrl+Shift+C | Open them on the console / to pick an element of the page with the mouse |
 | Esc | Close the downloads panel, while it is open; otherwise Escape is the page's or the address bar's, as before |
+
+The page has the keyboard unless something else is being typed into. A click on a tab, or on
+Back, Forward or Reload, leaves it with the page, as in Chrome, and it is back there when
+the window is switched to. A video shown full screen has it at once, with no click on the
+video, and so does its page when full screen ends.
 
 A tab is also closed by the × at its right end, or by middle-clicking it. Either closes
 that tab alone, even one of several selected, as in Chrome. The × works as a button:
@@ -234,8 +240,8 @@ the page holds. Measured on 2026-11-09 after a day's use, that was 24 processes 
 So a tab left out of view for two hours is put to sleep (`sleeping_tabs.cpp`): its webview
 is closed, which ends its process and frees all of that at once, and the tab stays in the
 strip with its title and icon. Looked at again, it is given a new webview and its Back and
-Forward, as a tab is that comes back when Winamp starts, and its page loads afresh. It is
-what Chrome's Memory Saver does.
+Forward, as a tab is that comes back when Winamp starts, and its page loads afresh; it is
+blank until that page comes. It is what Chrome's Memory Saver does.
 
 What a sleeping page loses is whatever it held that isn't in its address: where it was
 scrolled to, what a script had worked out. A tab is left awake while there is a sign that
@@ -1145,7 +1151,8 @@ without the zoom's buttons. It types an address that leads to that site from ano
 checks that the history keeps both, and that typing its start again fills it in.
 In a run of its own, with a tab left for twelve seconds instead of two hours
 (`EXODIUM_SLEEP_TABS_MS`), it sees a tab out of view put to sleep and wake up when clicked,
-and one with text typed into it stay awake; opens a private window, and checks that its
+and one with text typed into it stay awake, and one with the bookmarks page in its history
+stay blank until its own page comes; opens a private window, and checks that its
 pages are in a browser context of their own on the debugging port and in none of the
 history, its journal, or the windows and tabs kept; then it ends Winamp from outside just
 after a page was visited, and checks that the next start has that page in the history
@@ -1203,6 +1210,16 @@ folder's `shots`.
 powershell -ExecutionPolicy Bypass -File tools\devtools-test.ps1
 ```
 
+And so does where the keyboard is (port 9338): as a page goes full screen by its button or a
+key and comes back, with another window in front meanwhile or not; after clicks on tabs and
+toolbar buttons; in a new tab; and Ctrl+F from the page, a tab and the address bar, with
+what is typed next found on the page. Each key goes to the window that has the keyboard, as
+a real one would, and the page says which it heard. It takes a quarter of a minute.
+
+```
+powershell -ExecutionPolicy Bypass -File tools\keyboard-test.ps1
+```
+
 And so do the extensions (port 9337), in three parts, each from a browser with nothing in
 it. `-Part` runs one alone, and with a `-ScratchDir`, `-Instance` and `-DebugPort` for each
 they can run side by side:
@@ -1226,7 +1243,7 @@ powershell -ExecutionPolicy Bypass -File tools\extensions-test.ps1
 ```
 
 Keyboard shortcuts are the one thing these don't cover; those are tried by hand. The keys
-held with a click on Back or Forward, Ctrl+Shift+T, and Ctrl+N in Winamp's windows and the
+held with a click on Back or Forward, Ctrl+Shift+T, Ctrl+L, Ctrl+F, and Ctrl+N in Winamp's windows and the
 browser's, are the exception: the tests share the browser thread's keyboard state
 for a moment, which leaves the real keyboard alone. So is Escape, which needs no other
 key and can be sent to a window.
@@ -1246,6 +1263,7 @@ tests\vis_probe\          the visualization plugin the smoke test writes down wh
 tools\smoke-test.ps1      the smoke test
 tools\session-test.ps1    the test of the windows and tabs coming back as Winamp starts
 tools\devtools-test.ps1   the test of the DevTools docked in the window
+tools\keyboard-test.ps1   the test of where the keyboard is, full screen included, and of Ctrl+F
 tools\extensions-test.ps1  the test of the extensions, their updates and the Chrome Web Store
 tools\own-desktop.ps1     runs a test script on a desktop of its own, out of sight; the test scripts start themselves through it
 tools\test-common.ps1     what the test scripts share, which each reads in

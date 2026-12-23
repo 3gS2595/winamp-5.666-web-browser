@@ -285,6 +285,7 @@ LRESULT CALLBACK TabButtonProc(HWND button, UINT msg, WPARAM wParam, LPARAM lPar
             // A tab taken out of the selection has nothing to drag.
             if (!ToggleTabSelected(win, pressed.index)) {
                 NoteUserSwitch(win, fromTabId);
+                ::SetFocus(win.client);
                 return 0;
             }
         } else if (ShowsAsSelected(win, pressed.index)) {
@@ -295,6 +296,9 @@ LRESULT CALLBACK TabButtonProc(HWND button, UINT msg, WPARAM wParam, LPARAM lPar
             SwitchToTab(win, pressed.index);
         }
         NoteUserSwitch(win, fromTabId);
+        // The button only had the keyboard to take it from the address bar, whose text the
+        // switch then changed. It goes on to the page, whether or not the tab was in view already.
+        ::SetFocus(win.client);
         drag.tabId = tabId;
         drag.button = button;
         drag.grab = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};

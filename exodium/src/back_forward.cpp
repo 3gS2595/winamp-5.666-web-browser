@@ -217,12 +217,6 @@ void OnCopyHistoryChanged(int tabId) {
 void OnStandInRequested(int tabId, ICoreWebView2WebResourceRequestedEventArgs* args) {
     Tab* const tab = CopyingTab(tabId);
     if (!tab || !args || !tab->historyCopy->answering || !g_app.environment) return;
-    ComPtr<ICoreWebView2WebResourceRequest> request;
-    if (FAILED(args->get_Request(&request)) || !request) return;
-    // The plugin's own pages are made by handlers of their own, and are no site's.
-    const auto uri = ComString(request.Get(), &ICoreWebView2WebResourceRequest::get_Uri);
-    if (!uri || IsPluginPage(*uri)) return;
-
     // The page's own title, which the entry keeps: going to it later within the document of
     // another entry, the tab shows the title the entry has.
     const HistoryCopyJob& job = *tab->historyCopy;

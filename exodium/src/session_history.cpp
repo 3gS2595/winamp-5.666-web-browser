@@ -10,9 +10,6 @@ namespace exodium {
 
 namespace {
 
-// The origin of kHistoryUrl, and of any other page the plugin makes itself.
-constexpr std::wstring_view kPluginOrigin = L"https://exodium.invalid/";
-
 [[nodiscard]] std::wstring EscapeHtml(std::wstring_view text) {
     std::wstring escaped;
     escaped.reserve(text.size());
@@ -126,10 +123,6 @@ std::optional<std::size_t> FindShownEntry(const SessionHistory& made, const Hist
 OpenIn WhereClickOpens(bool middleButton, bool ctrl, bool shift) noexcept {
     if (middleButton || ctrl) return shift ? OpenIn::kForegroundTab : OpenIn::kBackgroundTab;
     return shift ? OpenIn::kNewWindow : OpenIn::kSameTab;
-}
-
-bool IsPluginPage(std::wstring_view url) noexcept {
-    return StartsWithIgnoreCase(url, kPluginOrigin);
 }
 
 std::wstring StandInPageHtml(std::wstring_view title) {

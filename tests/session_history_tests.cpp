@@ -162,13 +162,6 @@ TEST_CASE(ClicksOpenWhereChromeOpensThem) {
     EXPECT(WhereClickOpens(false, false, true) == OpenIn::kNewWindow);
 }
 
-TEST_CASE(KnowsThePluginsOwnPages) {
-    EXPECT(IsPluginPage(kHistoryUrl));
-    EXPECT(IsPluginPage(L"HTTPS://EXODIUM.INVALID/other"));
-    EXPECT(!IsPluginPage(L"https://exodium.invalid.example.com/"));
-    EXPECT(!IsPluginPage(L"https://example.com/https://exodium.invalid/"));
-}
-
 TEST_CASE(TheStandInPageCarriesTheTitleSafely) {
     const std::wstring html = StandInPageHtml(L"Tom & Jerry </title><script>x()</script>");
     EXPECT(html.contains(L"<title>Tom &amp; Jerry &lt;/title&gt;&lt;script&gt;x()&lt;/script&gt;</title>"));

@@ -53,6 +53,10 @@ void ExitVideoFullscreen(BrowserWindow& win) {
         controller->NotifyParentWindowPositionChanged();
     }
     win.fullscreenTabId = -1;
+    // Left to itself, Windows would bring up whichever window comes next as this one goes.
+    // The browser's own does, and gives its page the keyboard (ClientProc's WM_SETFOCUS),
+    // unless the user has gone to another program meanwhile.
+    if (::GetActiveWindow() == win.fullscreenWindow.get()) ::SetActiveWindow(win.frame);
     win.fullscreenWindow.reset();
 
     SetToolbarControlsVisible(win, true);
@@ -69,14 +73,21 @@ void LeaveVideoFullscreen(BrowserWindow& win) {
 }
 
 LRESULT CALLBACK FullscreenProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    // Alt+F4 must not destroy this window with a tab's webview still inside it.
+    if (msg != WM_CLOSE && msg != WM_SETFOCUS) return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+    const auto owner =
+        std::ranges::find(g_app.windows, hwnd, [](const auto& win) { return win->fullscreenWindow.get(); });
+    if (owner == g_app.windows.end()) return 0;
+    BrowserWindow& win = **owner;
     if (msg == WM_CLOSE) {
-        const auto owner =
-            std::ranges::find(g_app.windows, hwnd, [](const auto& win) { return win->fullscreenWindow.get(); });
-        if (owner != g_app.windows.end()) LeaveVideoFullscreen(**owner);
-        return 0;
+        // Alt+F4 must not destroy this window with a tab's webview still inside it.
+        LeaveVideoFullscreen(win);
+    } else if (const int index = TabIndexById(win, win.fullscreenTabId); index >= 0) {
+        // It gets the keyboard whenever it is activated, as it is when it comes up, and has no
+        // use for it. Until 2026-12-23 it kept it, and a video's keys did nothing until the
+        // video had been clicked.
+        MoveFocusToWebView(win.tabs[index]);
     }
-    return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+    return 0;
 }
 
 } // namespace exodium

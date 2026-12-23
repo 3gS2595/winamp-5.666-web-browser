@@ -331,14 +331,6 @@ function MarkTimeNow {
     $ticks = [math]::Floor($at / $per) * 10000000 + [math]::Floor(($at % $per) * 10000000 / $per)
     [uint32]([math]::Floor($ticks / 1000) % 4294967296)
 }
-function PressKey($hwnd, [int]$key) {
-    [void][W]::PostMessage($hwnd, 0x0100, [IntPtr]$key, [IntPtr]1)                       # WM_KEYDOWN
-    [void][W]::PostMessage($hwnd, 0x0101, [IntPtr]$key, [IntPtr]([int]0xC0000001 -bor 0))  # WM_KEYUP
-}
-# The page in view's own window. A click posted to it counts as the user's.
-function PageWidget($client) {
-    @([W]::Children($client) | Where-Object { [W]::Class($_) -eq "Chrome_RenderWidgetHostHWND" -and [W]::IsWindowVisible($_) })[0]
-}
 # How far in from a frame's left, top, right and bottom edges the client is, and the page
 # in view: "left,top,right,bottom" for each.
 function Insets($frame, $client) {
@@ -1420,18 +1412,12 @@ window.open("opened.html", "_blank", features[location.search]);
         $backInPlace = { $q = New-Object W+RECT; [void][W]::GetWindowRect($frame, [ref]$q); -not [W]::IsZoomed($frame) -and $q.L -eq $placeBefore.L -and $q.T -eq $placeBefore.T -and $q.R -eq $placeBefore.R -and $q.B -eq $placeBefore.B }
         Check (WaitFor { (& $backInPlace) -and (& $glows).Count -eq 1 } 5) "and has it back once it is restored: $(& $glowSays)"
 
-        # Winamp out of front, and a window of Winamp's activated, as on a desktop that isn't on
-        # the screen no click can do: a window of the test's own is made the active one in
-        # Winamp's stead, or one of Winamp's is, by sharing Winamp's thread's input for a moment.
+        # Winamp out of front: a window of the test's own is made the active one in its stead.
         if (-not ("SmokeFront" -as [type])) {
             Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @"
 using System; using System.Runtime.InteropServices; using System.Windows.Forms;
 public static class SmokeFront {
-    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
-    [DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr h);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
-    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     static Form own;
     static Form Own() {
         if (own == null) {
@@ -1444,22 +1430,12 @@ public static class SmokeFront {
         }
         return own;
     }
-    // Makes a window the active one by sharing Winamp's thread's input for a moment: after that
-    // the window's own thread has it active, and the other thread has nothing active.
-    static void Activate(IntPtr winampWindow, IntPtr window) {
-        uint theirs = GetWindowThreadProcessId(winampWindow, IntPtr.Zero), mine = GetCurrentThreadId();
-        AttachThreadInput(mine, theirs, true);
-        try { SetActiveWindow(window); } finally { AttachThreadInput(mine, theirs, false); }
-        Application.DoEvents();
-    }
-    // Winamp out of front: a window of the test's, far off the screen, is active instead.
-    public static void Take(IntPtr winampWindow) {
+    // The test's window, far off the screen, to be active in the stead of Winamp's.
+    public static IntPtr Away() {
         Form form = Own();
         SetWindowPos(form.Handle, IntPtr.Zero, -30000, -30000, 120, 60, 0x0014);  // SWP_NOZORDER | SWP_NOACTIVATE
-        Activate(winampWindow, form.Handle);
+        return form.Handle;
     }
-    // One of Winamp's windows activated, as Alt+Tab to it would.
-    public static void GiveBack(IntPtr winampWindow) { Activate(winampWindow, winampWindow); }
     // The test's window over a part of the screen, above every other, as another program's
     // window that was brought to the front over Winamp's.
     public static IntPtr Cover(int x, int y, int w, int h) { return CoverUnder(IntPtr.Zero, x, y, w, h); }
@@ -1502,14 +1478,14 @@ public static class SmokeFront {
             # the upper one is activated, as Alt+Tab to it does: the other, docked to it, comes
             # up right under it, over that window.
             $between = {
-                [SmokeFront]::GiveBack($prefs)  # something else active, for the upper one to be activated anew
+                [W]::Activate($prefs, $prefs)  # something else active, for the upper one to be activated anew
                 $script:upper, $script:lower = if (& $isBelow $second $frame) { $frame, $second } else { $second, $frame }
                 $script:cover = [SmokeFront]::CoverUnder($script:upper, 0, 100, 1500, 800)
                 (& $isBelow $script:cover $script:upper) -and (& $isBelow $script:lower $script:cover)
             }
             $stacking = { "upper over cover: $(& $isBelow $cover $upper), lower over cover: $(& $isBelow $cover $lower), lower under upper: $(& $isBelow $lower $upper)" }
             Check (& $between) "another program's window comes between them: $(& $stacking)"
-            [SmokeFront]::GiveBack($upper)
+            [W]::Activate($upper, $upper)
             Check (WaitFor { (& $isBelow $cover $lower) -and (& $isBelow $lower $upper) } 5) "activating the upper one brings the other, docked to it, up right under it, over that window: $(& $stacking)"
             & $place $second 400 400 600 500
             & $toTop $second
@@ -1582,10 +1558,10 @@ public static class GlowTiming {
             "  info  glow timing, a drag's moves 8 ms apart: $(& $followed $drag)"
 
             [void](& $between)
-            [SmokeFront]::GiveBack($upper)
+            [W]::Activate($upper, $upper)
             Start-Sleep -Milliseconds 700
             Check ((& $isBelow $cover $upper) -and (& $isBelow $lower $cover)) "not docked, the other stays under the other program's window when the upper one is activated: $(& $stacking)"
-            [SmokeFront]::GiveBack($prefs)
+            [W]::Activate($prefs, $prefs)
             [SmokeFront]::Done()
             & $place $frame $firstPlace.L $firstPlace.T ($firstPlace.R - $firstPlace.L) ($firstPlace.B - $firstPlace.T)
             Check (CloseOtherFrames) "and the second window closes again"
@@ -1645,7 +1621,7 @@ public static class GlowTiming {
         # window of the test's own is made the active one in its stead.
         $alwaysBox = PageControl $prefs 1315
         Check ($alwaysBox -ne [IntPtr]::Zero -and [int][W]::SendMessageP($alwaysBox, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq 0) "the glow is shown only while Winamp is in front to begin with"
-        [SmokeFront]::Take($prefs)
+        [W]::Activate($prefs, [SmokeFront]::Away())
         Check (WaitFor { (& $glows).Count -eq 0 } 5) "with another program's window active instead, the glow goes: $(& $glowSays)"
         if ($alwaysBox -ne [IntPtr]::Zero) {
             [void][W]::SendMessageP($alwaysBox, 0x00F1, [IntPtr]1, [IntPtr]::Zero)  # BM_SETCHECK, checked
@@ -1655,7 +1631,7 @@ public static class GlowTiming {
             Notify $alwaysBox 0
             Check ((ExodiumIni).glow_always -eq "0" -and (WaitFor { (& $glows).Count -eq 0 } 5)) "unticking it writes that, and the glow goes again"
         }
-        [SmokeFront]::GiveBack($prefs)
+        [W]::Activate($prefs, $prefs)
         [SmokeFront]::Done()
         Check (WaitFor { (& $glows).Count -ge 1 } 5) "and is back once Winamp is in front again: $(& $glowSays)"
     }

@@ -77,20 +77,20 @@ bool OnCommand(BrowserWindow& win, int id, int code) {
     if (code == BN_CLICKED) {
         Tab* const tab = ActiveTab(win);
         ICoreWebView2* const webview = tab ? tab->webview.Get() : nullptr;
-        // A click takes the keyboard to the button clicked. The star and the zoom's buttons
-        // have no use for it, and give it back to the page.
-        const auto backToPage = [tab] {
-            if (tab && tab->controller) MoveFocusToWebView(*tab);
-        };
+        // A click takes the keyboard to the button clicked, which has no use for it: it goes
+        // back to the page, as in Chrome, where a click on a button doesn't take it at all.
+        const auto backToPage = [&win] { ::SetFocus(win.client); };
         switch (id) {
         case kIdBack:
         case kIdForward:
             // The click doesn't say which keys were held with it, but it comes while they still are.
             GoBackOrForward(win, id == kIdForward, WhereClickOpens(false, IsKeyDown(VK_CONTROL), IsKeyDown(VK_SHIFT)));
+            backToPage();
             return true;
         case kIdReload:
             if (webview && tab->loading) webview->Stop();
             else if (webview) webview->Reload();
+            backToPage();
             return true;
         case kIdCloseTab:
             CloseActiveTab(win);
@@ -117,6 +117,7 @@ bool OnCommand(BrowserWindow& win, int id, int code) {
             // A click brings on the next stripful.
             const int by = FitTabStrip(win).shown;
             ScrollTabStrip(win, id == kIdTabsLeft ? -by : by);
+            backToPage();
             return true;
         }
         default:
@@ -239,6 +240,15 @@ LRESULT CALLBACK ClientProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         ScrollTabStrip(win, GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? -kTabWheelStep : kTabWheelStep);
         return 0;
     }
+    case WM_SETFOCUS:
+        // The keyboard goes on to the page in view. Winamp's frame hands it to this window
+        // whenever the frame is activated, as by Alt+Tab, and so does whatever in the browser
+        // is done with it. Until 2026-12-23 it stayed here, where it reached nothing. A tab
+        // whose webview is still to be made leaves it here, and takes it as the webview comes
+        // (OnTabControllerCreated).
+        if (win.isFullscreen) ::SetActiveWindow(win.fullscreenWindow.get());
+        else if (Tab* const tab = ActiveTab(win)) MoveFocusToWebView(*tab);
+        return 0;
     case WM_GETDLGCODE:
         // Winamp's message loop puts keys through the dialog manager, which keeps Escape for
         // itself from a window that doesn't ask for it.
@@ -814,6 +824,10 @@ bool HandleGlobalShortcut(BrowserWindow* win, WPARAM key, Modifiers mods) {
 }
 
 bool HandleControlShortcut(BrowserWindow& win, WPARAM key, Modifiers mods) {
+    if (key == 'F' && mods == kCtrl) {
+        FindInPage(win);
+        return true;
+    }
     const bool reload = (key == VK_F5 && mods == kNoModifiers) || (key == 'R' && mods == kCtrl);
     const bool pastCache = (key == VK_F5 && mods == kCtrl) || (key == 'R' && mods == kCtrlShift);
     if (!reload && !pastCache) return false;

@@ -100,19 +100,6 @@ function ClickIntoTools($client) {
     Start-Sleep -Seconds 1
     @([W]::Children($view) | Where-Object { [W]::Class($_) -eq "Chrome_WidgetWin_1" })[0]
 }
-# A key pressed in a webview, with these other keys held and no others, as far as both the
-# webview's own thread and the browser window's can tell: the first decides whether the key
-# is one to pass on, and the plugin reads the keys held on the second. They are held for
-# long enough for the key to have been passed on.
-function PressInView($client, $view, [int]$vk, [int[]]$mods = @()) {
-    WithKeys $client $mods {
-        WithKeys $view $mods {
-            [void][W]::PostMessage($view, 0x0100, [IntPtr]$vk, [IntPtr]1)                          # WM_KEYDOWN
-            [void][W]::PostMessage($view, 0x0101, [IntPtr]$vk, [IntPtr]([int]0xC0000001 -bor 0))   # WM_KEYUP
-            Start-Sleep -Milliseconds 800
-        }
-    }
-}
 function ShowLayout($layout) {
     "page $(Show $layout.Page), splitter $(Show $layout.Splitter), strip $(Show $layout.Bar), DevTools $(Show $layout.Panel), $($layout.Views) webview(s) on show"
 }

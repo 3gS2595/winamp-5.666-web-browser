@@ -356,6 +356,23 @@ void MoveFocusToWebView(Tab& tab) {
     tab.controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 }
 
+void FindInPage(BrowserWindow& win) {
+    Tab* const tab = ActiveTab(win);
+    ComPtr<ICoreWebView2_28> webview28;
+    ComPtr<ICoreWebView2Environment15> environment15;
+    ComPtr<ICoreWebView2Find> find;
+    ComPtr<ICoreWebView2FindOptions> options;
+    if (!tab || !tab->webview || FAILED(tab->webview.As(&webview28)) || FAILED(webview28->get_Find(&find)) ||
+        FAILED(g_app.environment.As(&environment15)) || FAILED(environment15->CreateFindOptions(&options))) {
+        return;
+    }
+    // The bar takes the keyboard from the page, and gives it back there as it closes.
+    MoveFocusToWebView(*tab);
+    // With nothing to look for yet, it is only opened.
+    options->put_FindTerm(L"");
+    find->Start(options.Get(), nullptr);
+}
+
 void CreateWebViewForTab(BrowserWindow& owner, int tabId) {
     const int index = TabIndexById(owner, tabId);
     if (index < 0 || owner.tabs[index].controller || owner.tabs[index].creating) return;
